@@ -1122,7 +1122,7 @@ var require_react_development = __commonJS({
           var dispatcher = resolveDispatcher();
           return dispatcher.useCallback(callback, deps);
         }
-        function useMemo(create, deps) {
+        function useMemo2(create, deps) {
           var dispatcher = resolveDispatcher();
           return dispatcher.useMemo(create, deps);
         }
@@ -1894,7 +1894,7 @@ var require_react_development = __commonJS({
         exports.useImperativeHandle = useImperativeHandle;
         exports.useInsertionEffect = useInsertionEffect;
         exports.useLayoutEffect = useLayoutEffect;
-        exports.useMemo = useMemo;
+        exports.useMemo = useMemo2;
         exports.useReducer = useReducer;
         exports.useRef = useRef4;
         exports.useState = useState5;
@@ -24475,7 +24475,7 @@ __export(main_exports, {
   default: () => NotebookLMPlugin
 });
 module.exports = __toCommonJS(main_exports);
-var import_obsidian4 = require("obsidian");
+var import_obsidian5 = require("obsidian");
 var React6 = __toESM(require_react(), 1);
 var import_client = __toESM(require_client(), 1);
 
@@ -25012,6 +25012,58 @@ var Workflow = createLucideIcon("Workflow", [
 // src/components/SourcesPanel.tsx
 var React = __toESM(require_react(), 1);
 var import_obsidian2 = require("obsidian");
+
+// src/utils/vaultHelpers.ts
+var DEFAULT_SUGGESTION_LIMIT = 10;
+var SEARCH_DEBOUNCE_MS = 150;
+function filterVaultSuggestions(files, query, activeSourcePaths, limit = DEFAULT_SUGGESTION_LIMIT) {
+  if (!query || limit <= 0) {
+    return [];
+  }
+  const normalizedQuery = query.toLowerCase();
+  const matches = [];
+  for (const file of files) {
+    if (activeSourcePaths.has(file.path)) {
+      continue;
+    }
+    if (file.basename.toLowerCase().includes(normalizedQuery)) {
+      matches.push(file);
+      if (matches.length >= limit) {
+        break;
+      }
+    }
+  }
+  return matches;
+}
+function filterNewFolderMarkdownFiles(children, activeSourcePaths, isFile) {
+  const filesInFolder = [];
+  for (const child of children) {
+    if (isFile(child) && child.extension === "md" && !activeSourcePaths.has(child.path)) {
+      filesInFolder.push(child);
+    }
+  }
+  return filesInFolder;
+}
+function isVaultPathOccupied(vault, path, normalize = (value) => value) {
+  try {
+    return vault.getAbstractFileByPath(normalize(path)) !== null;
+  } catch {
+    return false;
+  }
+}
+function resolveUniqueNoteFilename(title, exists) {
+  let filename = `${title}.md`;
+  let fileExists = exists(filename);
+  let count = 1;
+  while (fileExists) {
+    filename = `${title} (${count}).md`;
+    fileExists = exists(filename);
+    count++;
+  }
+  return filename;
+}
+
+// src/components/SourcesPanel.tsx
 var import_jsx_runtime = __toESM(require_jsx_runtime(), 1);
 var SourcesPanel = ({
   app,
@@ -25022,19 +25074,27 @@ var SourcesPanel = ({
   const [searchQuery, setSearchQuery] = React.useState("");
   const [suggestions, setSuggestions] = React.useState([]);
   const [showSuggestions, setShowSuggestions] = React.useState(false);
+  const activeSourcePaths = React.useMemo(
+    () => new Set(activeSources.map((src) => src.path)),
+    [activeSources]
+  );
   React.useEffect(() => {
     if (!searchQuery) {
       setSuggestions([]);
       return;
     }
-    const allFiles = app.vault.getMarkdownFiles();
-    const query = searchQuery.toLowerCase();
-    const filtered = allFiles.filter((file) => {
-      const isAlreadyAdded = activeSources.some((src) => src.path === file.path);
-      return !isAlreadyAdded && file.basename.toLowerCase().includes(query);
-    });
-    setSuggestions(filtered.slice(0, 10));
-  }, [searchQuery, activeSources, app]);
+    const timerId = setTimeout(() => {
+      const allFiles = app.vault.getMarkdownFiles();
+      const filtered = filterVaultSuggestions(
+        allFiles,
+        searchQuery,
+        activeSourcePaths,
+        DEFAULT_SUGGESTION_LIMIT
+      );
+      setSuggestions(filtered);
+    }, SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(timerId);
+  }, [searchQuery, activeSourcePaths, app]);
   const countWords = (text) => {
     if (!text)
       return 0;
@@ -25046,7 +25106,7 @@ var SourcesPanel = ({
       alert("No active note open in Obsidian.");
       return;
     }
-    if (activeSources.some((src) => src.path === activeFile.path)) {
+    if (activeSourcePaths.has(activeFile.path)) {
       alert("This note is already added as a source.");
       return;
     }
@@ -25074,15 +25134,11 @@ var SourcesPanel = ({
       alert("No active folder found.");
       return;
     }
-    const filesInFolder = [];
-    parentFolder.children.forEach((child) => {
-      if (child instanceof import_obsidian2.TFile && child.extension === "md") {
-        const isAlreadyAdded = activeSources.some((src) => src.path === child.path);
-        if (!isAlreadyAdded) {
-          filesInFolder.push(child);
-        }
-      }
-    });
+    const filesInFolder = filterNewFolderMarkdownFiles(
+      parentFolder.children,
+      activeSourcePaths,
+      (child) => child instanceof import_obsidian2.TFile
+    );
     if (filesInFolder.length === 0) {
       alert("No new markdown notes found in the active folder.");
       return;
@@ -25411,6 +25467,7 @@ Details: ${e instanceof Error ? e.message : "Unknown error"}`,
 
 // src/components/StudioPanel.tsx
 var React4 = __toESM(require_react(), 1);
+var import_obsidian4 = require("obsidian");
 var import_jsx_runtime4 = __toESM(require_jsx_runtime(), 1);
 var StudioPanel = ({
   app,
@@ -25624,14 +25681,7 @@ var StudioPanel = ({
       typeName = "MindMap";
     const title = `NotebookLM - ${typeName} (${(/* @__PURE__ */ new Date()).toLocaleDateString().replace(/\//g, "-")})`;
     try {
-      let filename = `${title}.md`;
-      let fileExists = await checkFileExists(filename);
-      let count = 1;
-      while (fileExists) {
-        filename = `${title} (${count}).md`;
-        fileExists = await checkFileExists(filename);
-        count++;
-      }
+      const filename = resolveUniqueNoteFilename(title, checkFileExists);
       const fileContent = `# ${title}
 
 ${textContent}
@@ -25645,13 +25695,8 @@ ${textContent}
       alert("Failed to create note in vault: " + (e instanceof Error ? e.message : String(e)));
     }
   };
-  const checkFileExists = async (path) => {
-    try {
-      const files = app.vault.getFiles();
-      return files.some((f) => f.path === path);
-    } catch (e) {
-      return false;
-    }
+  const checkFileExists = (path) => {
+    return isVaultPathOccupied(app.vault, path, import_obsidian4.normalizePath);
   };
   const getResultTitle = () => {
     switch (resultType) {
@@ -25950,7 +25995,7 @@ var DEFAULT_SETTINGS = {
   model: "gemini-2.5-flash",
   systemPrompt: "You are a helpful research assistant."
 };
-var NotebookLMPlugin = class extends import_obsidian4.Plugin {
+var NotebookLMPlugin = class extends import_obsidian5.Plugin {
   async onload() {
     await this.loadSettings();
     this.registerView(
@@ -25997,7 +26042,7 @@ var NotebookLMPlugin = class extends import_obsidian4.Plugin {
     workspace.revealLeaf(leaf);
   }
 };
-var NotebookLMView = class extends import_obsidian4.ItemView {
+var NotebookLMView = class extends import_obsidian5.ItemView {
   root = null;
   plugin;
   constructor(leaf, plugin) {
@@ -26037,7 +26082,7 @@ var NotebookLMView = class extends import_obsidian4.ItemView {
     }
   }
 };
-var NotebookLMSettingsTab = class extends import_obsidian4.PluginSettingTab {
+var NotebookLMSettingsTab = class extends import_obsidian5.PluginSettingTab {
   plugin;
   constructor(app, plugin) {
     super(app, plugin);
@@ -26047,21 +26092,21 @@ var NotebookLMSettingsTab = class extends import_obsidian4.PluginSettingTab {
     const { containerEl } = this;
     containerEl.empty();
     containerEl.createEl("h2", { text: "NotebookLM Settings" });
-    const apiKeySetting = new import_obsidian4.Setting(containerEl).setName("Google Gemini API Key").setDesc("Enter your personal Gemini API key from Google AI Studio.").addText((text) => text.setPlaceholder("AIzaSy...").setValue(this.plugin.settings.apiKey).onChange(async (value) => {
+    const apiKeySetting = new import_obsidian5.Setting(containerEl).setName("Google Gemini API Key").setDesc("Enter your personal Gemini API key from Google AI Studio.").addText((text) => text.setPlaceholder("AIzaSy...").setValue(this.plugin.settings.apiKey).onChange(async (value) => {
       this.plugin.settings.apiKey = value.trim();
       await this.plugin.saveSettings();
     }));
     const statusEl = containerEl.createDiv({ cls: "notebooklm-settings-status" });
     this.updateKeyStatus(statusEl);
-    new import_obsidian4.Setting(containerEl).setName("Gemini Model").setDesc("Choose which model to use. Pro is smarter, Flash is faster.").addDropdown((dropdown) => dropdown.addOption("gemini-2.5-flash", "Gemini 2.5 Flash (Recommended)").addOption("gemini-2.5-pro", "Gemini 2.5 Pro (Best quality)").addOption("gemini-2.0-flash-exp", "Gemini 2.0 Flash").setValue(this.plugin.settings.model).onChange(async (value) => {
+    new import_obsidian5.Setting(containerEl).setName("Gemini Model").setDesc("Choose which model to use. Pro is smarter, Flash is faster.").addDropdown((dropdown) => dropdown.addOption("gemini-2.5-flash", "Gemini 2.5 Flash (Recommended)").addOption("gemini-2.5-pro", "Gemini 2.5 Pro (Best quality)").addOption("gemini-2.0-flash-exp", "Gemini 2.0 Flash").setValue(this.plugin.settings.model).onChange(async (value) => {
       this.plugin.settings.model = value;
       await this.plugin.saveSettings();
     }));
-    new import_obsidian4.Setting(containerEl).setName("System Prompt").setDesc("Customize the default system prompt instructions.").addTextArea((text) => text.setPlaceholder("You are a helpful research assistant.").setValue(this.plugin.settings.systemPrompt).onChange(async (value) => {
+    new import_obsidian5.Setting(containerEl).setName("System Prompt").setDesc("Customize the default system prompt instructions.").addTextArea((text) => text.setPlaceholder("You are a helpful research assistant.").setValue(this.plugin.settings.systemPrompt).onChange(async (value) => {
       this.plugin.settings.systemPrompt = value;
       await this.plugin.saveSettings();
     }));
-    new import_obsidian4.Setting(containerEl).setName("Test API Connection").setDesc("Check if your API key works and can communicate with Gemini.").addButton((btn) => btn.setButtonText("Test Connection").onClick(async () => {
+    new import_obsidian5.Setting(containerEl).setName("Test API Connection").setDesc("Check if your API key works and can communicate with Gemini.").addButton((btn) => btn.setButtonText("Test Connection").onClick(async () => {
       btn.setDisabled(true);
       btn.setButtonText("Testing...");
       statusEl.setText("Testing connection...");

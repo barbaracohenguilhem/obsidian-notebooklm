@@ -2,6 +2,12 @@ import * as React from 'react';
 import { App, TFile } from 'obsidian';
 import { Plus, Trash2, FileText, Search, FolderPlus } from 'lucide-react';
 import { SourceNote } from '../types';
+import {
+  DEFAULT_SUGGESTION_LIMIT,
+  SEARCH_DEBOUNCE_MS,
+  filterNewFolderMarkdownFiles,
+  filterVaultSuggestions,
+} from '../utils/vaultHelpers';
 
 interface SourcesPanelProps {
   app: App;
@@ -20,6 +26,11 @@ export const SourcesPanel: React.FC<SourcesPanelProps> = ({
   const [suggestions, setSuggestions] = React.useState<TFile[]>([]);
   const [showSuggestions, setShowSuggestions] = React.useState(false);
 
+  const activeSourcePaths = React.useMemo(
+    () => new Set(activeSources.map(src => src.path)),
+    [activeSources]
+  );
+
   // Filter vault notes based on search query
   React.useEffect(() => {
     if (!searchQuery) {
@@ -27,17 +38,19 @@ export const SourcesPanel: React.FC<SourcesPanelProps> = ({
       return;
     }
 
-    const allFiles = app.vault.getMarkdownFiles();
-    const query = searchQuery.toLowerCase();
-    
-    // Filter out files that are already added
-    const filtered = allFiles.filter(file => {
-      const isAlreadyAdded = activeSources.some(src => src.path === file.path);
-      return !isAlreadyAdded && file.basename.toLowerCase().includes(query);
-    });
+    const timerId = setTimeout(() => {
+      const allFiles = app.vault.getMarkdownFiles();
+      const filtered = filterVaultSuggestions(
+        allFiles,
+        searchQuery,
+        activeSourcePaths,
+        DEFAULT_SUGGESTION_LIMIT
+      );
+      setSuggestions(filtered);
+    }, SEARCH_DEBOUNCE_MS);
 
-    setSuggestions(filtered.slice(0, 10)); // Limit to 10 suggestions
-  }, [searchQuery, activeSources, app]);
+    return () => clearTimeout(timerId);
+  }, [searchQuery, activeSourcePaths, app]);
 
   const countWords = (text: string): number => {
     if (!text) return 0;
@@ -52,7 +65,7 @@ export const SourcesPanel: React.FC<SourcesPanelProps> = ({
     }
 
     // Check if already added
-    if (activeSources.some(src => src.path === activeFile.path)) {
+    if (activeSourcePaths.has(activeFile.path)) {
       alert('This note is already added as a source.');
       return;
     }
@@ -86,15 +99,11 @@ export const SourcesPanel: React.FC<SourcesPanelProps> = ({
     }
 
     // Get markdown files directly inside this folder (non-recursive)
-    const filesInFolder: TFile[] = [];
-    parentFolder.children.forEach(child => {
-      if (child instanceof TFile && child.extension === 'md') {
-        const isAlreadyAdded = activeSources.some(src => src.path === child.path);
-        if (!isAlreadyAdded) {
-          filesInFolder.push(child);
-        }
-      }
-    });
+    const filesInFolder = filterNewFolderMarkdownFiles(
+      parentFolder.children,
+      activeSourcePaths,
+      (child): child is TFile => child instanceof TFile
+    );
 
     if (filesInFolder.length === 0) {
       alert('No new markdown notes found in the active folder.');
