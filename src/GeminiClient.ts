@@ -1,31 +1,112 @@
 import { requestUrl, RequestUrlParam, RequestUrlResponse } from 'obsidian';
 import { ChatMessage, SourceNote, PodcastTranscript } from './types';
 
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+
+export const SUPPORTED_GEMINI_MODELS = [
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Recommended)' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Best quality)' },
+  { id: 'gemini-2.0-flash-exp', label: 'Gemini 2.0 Flash' },
+] as const;
+
+export type SupportedGeminiModel = (typeof SUPPORTED_GEMINI_MODELS)[number]['id'];
+
+const SUPPORTED_MODEL_IDS: ReadonlySet<string> = new Set(
+  SUPPORTED_GEMINI_MODELS.map(model => model.id)
+);
+
+const STRICT_MODEL_ID_REGEX = /^[a-zA-Z0-9._-]+$/;
+
+export function isSupportedGeminiModel(model: unknown): model is SupportedGeminiModel {
+  return (
+    typeof model === 'string' &&
+    STRICT_MODEL_ID_REGEX.test(model) &&
+    SUPPORTED_MODEL_IDS.has(model)
+  );
+}
+
+export function normalizeGeminiModel(model: unknown): SupportedGeminiModel {
+  return isSupportedGeminiModel(model) ? model : DEFAULT_GEMINI_MODEL;
+}
+
 export class GeminiClient {
-  private static getApiUrl(model: string, apiKey: string): string {
-    return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  private static validateModel(model: string): SupportedGeminiModel {
+    if (!isSupportedGeminiModel(model)) {
+      throw new Error('Invalid or unsupported Gemini model.');
+    }
+    return model;
   }
 
-  private static postGenerateContent(
+  private static getApiUrl(model: string): string {
+    const validModel = this.validateModel(model);
+    return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(validModel)}:generateContent`;
+  }
+
+  private static sanitizeErrorMessage(error: unknown, apiKey?: string): string {
+    let message: string;
+    if (error instanceof Error) {
+      message = error.message || 'Unknown error';
+    } else if (typeof error === 'string') {
+      message = error;
+    } else {
+      message = 'Unknown error';
+    }
+
+    if (apiKey && apiKey.length > 0) {
+      message = message.split(apiKey).join('[REDACTED]');
+      const encodedKey = encodeURIComponent(apiKey);
+      if (encodedKey.length > 0 && encodedKey !== apiKey) {
+        message = message.split(encodedKey).join('[REDACTED]');
+      }
+    }
+
+    // Strip raw query strings from URLs
+    message = message.replace(/(https?:\/\/[^\s"'<>?#]+)\?[^\s"'<>#]*/gi, '$1');
+    // Redact any remaining query parameters like ?key=... or &api_key=...
+    message = message.replace(/([?&](?:key|api_key|apikey|token|access_token)=)[^&\s"'<>#]+/gi, '$1[REDACTED]');
+    // Redact x-goog-api-key header values if echoed in error text
+    message = message.replace(/(x-goog-api-key\s*[:=]\s*)[^\s"',;}\]]+/gi, '$1[REDACTED]');
+    // Redact standard Google API key format
+    message = message.replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED]');
+
+    return message;
+  }
+
+  private static toSanitizedError(error: unknown, apiKey?: string): Error {
+    return new Error(this.sanitizeErrorMessage(error, apiKey));
+  }
+
+  private static handleOperationError(
+    logPrefix: string,
+    error: unknown,
+    apiKey: string
+  ): never {
+    const sanitizedError = this.toSanitizedError(error, apiKey);
+    console.error(logPrefix, sanitizedError.message);
+    throw sanitizedError;
+  }
+
+  private static async postGenerateContent(
     apiKey: string,
     model: string,
-    payload: Record<string, unknown>,
-    options?: { throwOnHttpError?: boolean }
+    payload: Record<string, unknown>
   ): Promise<RequestUrlResponse> {
     const params: RequestUrlParam = {
-      url: this.getApiUrl(model, apiKey),
+      url: this.getApiUrl(model),
       method: 'POST',
       headers: {
         'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
       },
       body: JSON.stringify(payload),
+      throw: false,
     };
 
-    if (options?.throwOnHttpError !== undefined) {
-      params.throw = options.throwOnHttpError;
+    try {
+      return await requestUrl(params);
+    } catch (error) {
+      throw this.toSanitizedError(error, apiKey);
     }
-
-    return requestUrl(params);
   }
 
   private static async generateText(
@@ -39,7 +120,8 @@ export class GeminiClient {
       const response = await this.postGenerateContent(apiKey, model, payload);
 
       if (response.status !== 200) {
-        const details = response.text ? `: ${response.text}` : '';
+        const safeText = response.text ? this.sanitizeErrorMessage(response.text, apiKey) : '';
+        const details = safeText ? `: ${safeText}` : '';
         throw new Error(`Gemini API error ${response.status}${details}`);
       }
 
@@ -51,8 +133,7 @@ export class GeminiClient {
 
       return textResponse || '';
     } catch (error) {
-      console.error(`${errorLabel}:`, error);
-      throw error;
+      this.handleOperationError(`${errorLabel}:`, error, apiKey);
     }
   }
 
@@ -80,20 +161,19 @@ export class GeminiClient {
     );
   }
 
-  static async validateApiKey(apiKey: string, model: string = 'gemini-2.5-flash'): Promise<boolean> {
+  static async validateApiKey(apiKey: string, model: string = DEFAULT_GEMINI_MODEL): Promise<boolean> {
     try {
       const response = await this.postGenerateContent(
         apiKey,
         model,
         {
           contents: [{ role: 'user', parts: [{ text: 'ping' }] }],
-        },
-        { throwOnHttpError: false }
+        }
       );
-
       return response.status === 200;
     } catch (e) {
-      console.error('API key validation error:', e);
+      const sanitizedError = this.toSanitizedError(e, apiKey);
+      console.error('API key validation error:', sanitizedError.message);
       return false;
     }
   }
@@ -236,8 +316,7 @@ JSON Schema:
 
       return parsed;
     } catch (e) {
-      console.error('Error generating podcast script:', e);
-      throw e;
+      this.handleOperationError('Error generating podcast script:', e, apiKey);
     }
   }
 

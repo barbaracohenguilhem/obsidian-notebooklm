@@ -2,14 +2,19 @@ import { Plugin, PluginSettingTab, App, Setting, WorkspaceLeaf, ItemView } from 
 import * as React from 'react';
 import { createRoot, Root } from 'react-dom/client';
 import { NotebookSettings } from './types';
-import { GeminiClient } from './GeminiClient';
+import {
+  DEFAULT_GEMINI_MODEL,
+  GeminiClient,
+  SUPPORTED_GEMINI_MODELS,
+  normalizeGeminiModel,
+} from './GeminiClient';
 import { NotebookView } from './NotebookView';
 
 export const VIEW_TYPE_NOTEBOOKLM = 'notebooklm-view';
 
 const DEFAULT_SETTINGS: NotebookSettings = {
   apiKey: '',
-  model: 'gemini-2.5-flash',
+  model: DEFAULT_GEMINI_MODEL,
   systemPrompt: 'You are a helpful research assistant.'
 };
 
@@ -47,6 +52,7 @@ export default class NotebookLMPlugin extends Plugin {
 
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    this.settings.model = normalizeGeminiModel(this.settings.model);
   }
 
   async saveSettings() {
@@ -163,15 +169,17 @@ class NotebookLMSettingsTab extends PluginSettingTab {
     new Setting(containerEl)
       .setName('Gemini Model')
       .setDesc('Choose which model to use. Pro is smarter, Flash is faster.')
-      .addDropdown(dropdown => dropdown
-        .addOption('gemini-2.5-flash', 'Gemini 2.5 Flash (Recommended)')
-        .addOption('gemini-2.5-pro', 'Gemini 2.5 Pro (Best quality)')
-        .addOption('gemini-2.0-flash-exp', 'Gemini 2.0 Flash')
-        .setValue(this.plugin.settings.model)
-        .onChange(async (value) => {
-          this.plugin.settings.model = value;
-          await this.plugin.saveSettings();
-        }));
+      .addDropdown(dropdown => {
+        for (const modelOption of SUPPORTED_GEMINI_MODELS) {
+          dropdown.addOption(modelOption.id, modelOption.label);
+        }
+        return dropdown
+          .setValue(normalizeGeminiModel(this.plugin.settings.model))
+          .onChange(async (value) => {
+            this.plugin.settings.model = normalizeGeminiModel(value);
+            await this.plugin.saveSettings();
+          });
+      });
 
     // System Prompt setting
     new Setting(containerEl)
