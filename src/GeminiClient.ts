@@ -1,31 +1,125 @@
-import { requestUrl } from 'obsidian';
+import { requestUrl, RequestUrlResponse } from 'obsidian';
 import { ChatMessage, SourceNote, PodcastTranscript } from './types';
 
+export const DEFAULT_GEMINI_MODEL = 'gemini-2.5-flash';
+
+export const SUPPORTED_GEMINI_MODELS = [
+  { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Recommended)' },
+  { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Best quality)' },
+  { id: 'gemini-2.0-flash-exp', label: 'Gemini 2.0 Flash' },
+] as const;
+
+export type SupportedGeminiModel = (typeof SUPPORTED_GEMINI_MODELS)[number]['id'];
+
+const SUPPORTED_MODEL_IDS: ReadonlySet<string> = new Set(
+  SUPPORTED_GEMINI_MODELS.map(model => model.id)
+);
+
+const STRICT_MODEL_ID_REGEX = /^[a-zA-Z0-9._-]+$/;
+
+export function isSupportedGeminiModel(model: unknown): model is SupportedGeminiModel {
+  return (
+    typeof model === 'string' &&
+    STRICT_MODEL_ID_REGEX.test(model) &&
+    SUPPORTED_MODEL_IDS.has(model)
+  );
+}
+
+export function normalizeGeminiModel(model: unknown): SupportedGeminiModel {
+  return isSupportedGeminiModel(model) ? model : DEFAULT_GEMINI_MODEL;
+}
+
 export class GeminiClient {
-  private static getApiUrl(model: string, apiKey: string): string {
-    return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  private static validateModel(model: string): SupportedGeminiModel {
+    if (!isSupportedGeminiModel(model)) {
+      throw new Error('Invalid or unsupported Gemini model.');
+    }
+    return model;
   }
 
-  static async validateApiKey(apiKey: string, model: string = 'gemini-2.5-flash'): Promise<boolean> {
-    try {
-      const url = this.getApiUrl(model, apiKey);
-      const payload = {
-        contents: [{ role: 'user', parts: [{ text: 'ping' }] }]
-      };
+  private static getApiUrl(model: string): string {
+    const validModel = this.validateModel(model);
+    return `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(validModel)}:generateContent`;
+  }
 
-      const response = await requestUrl({
+  private static sanitizeErrorMessage(error: unknown, apiKey?: string): string {
+    let message: string;
+    if (error instanceof Error) {
+      message = error.message || 'Unknown error';
+    } else if (typeof error === 'string') {
+      message = error;
+    } else {
+      message = 'Unknown error';
+    }
+
+    if (apiKey && apiKey.length > 0) {
+      message = message.split(apiKey).join('[REDACTED]');
+      const encodedKey = encodeURIComponent(apiKey);
+      if (encodedKey.length > 0 && encodedKey !== apiKey) {
+        message = message.split(encodedKey).join('[REDACTED]');
+      }
+    }
+
+    // Strip raw query strings from URLs
+    message = message.replace(/(https?:\/\/[^\s"'<>?#]+)\?[^\s"'<>#]*/gi, '$1');
+    // Redact any remaining query parameters like ?key=... or &api_key=...
+    message = message.replace(/([?&](?:key|api_key|apikey|token|access_token)=)[^&\s"'<>#]+/gi, '$1[REDACTED]');
+    // Redact x-goog-api-key header values if echoed in error text
+    message = message.replace(/(x-goog-api-key\s*[:=]\s*)[^\s"',;}\]]+/gi, '$1[REDACTED]');
+    // Redact standard Google API key format
+    message = message.replace(/AIza[0-9A-Za-z_-]{10,}/g, '[REDACTED]');
+
+    return message;
+  }
+
+  private static toSanitizedError(error: unknown, apiKey?: string): Error {
+    return new Error(this.sanitizeErrorMessage(error, apiKey));
+  }
+
+  private static async sendRequest(
+    apiKey: string,
+    model: string,
+    payload: unknown
+  ): Promise<RequestUrlResponse> {
+    const url = this.getApiUrl(model);
+
+    try {
+      return await requestUrl({
         url,
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
         },
         body: JSON.stringify(payload),
         throw: false,
       });
+    } catch (error) {
+      throw this.toSanitizedError(error, apiKey);
+    }
+  }
 
+  private static handleOperationError(
+    logPrefix: string,
+    error: unknown,
+    apiKey: string
+  ): never {
+    const sanitizedError = this.toSanitizedError(error, apiKey);
+    console.error(logPrefix, sanitizedError.message);
+    throw sanitizedError;
+  }
+
+  static async validateApiKey(apiKey: string, model: string = DEFAULT_GEMINI_MODEL): Promise<boolean> {
+    try {
+      const payload = {
+        contents: [{ role: 'user', parts: [{ text: 'ping' }] }]
+      };
+
+      const response = await this.sendRequest(apiKey, model, payload);
       return response.status === 200;
     } catch (e) {
-      console.error('API key validation error:', e);
+      const sanitizedError = this.toSanitizedError(e, apiKey);
+      console.error('API key validation error:', sanitizedError.message);
       return false;
     }
   }
@@ -52,8 +146,6 @@ export class GeminiClient {
     sources: SourceNote[],
     systemPrompt?: string
   ): Promise<string> {
-    const url = this.getApiUrl(model, apiKey);
-    
     // Set up standard system instructions
     const sourcesContext = this.formatSourcesContext(sources);
     const fullSystemInstruction = (systemPrompt || "You are a helpful research assistant.") + 
@@ -77,17 +169,11 @@ export class GeminiClient {
     };
 
     try {
-      const response = await requestUrl({
-        url,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
+      const response = await this.sendRequest(apiKey, model, payload);
 
       if (response.status !== 200) {
-        throw new Error(`Gemini API returned error code ${response.status}: ${response.text}`);
+        const safeText = this.sanitizeErrorMessage(response.text || '', apiKey);
+        throw new Error(`Gemini API returned error code ${response.status}: ${safeText}`);
       }
 
       const responseJson = response.json;
@@ -99,8 +185,7 @@ export class GeminiClient {
 
       return textResponse;
     } catch (error) {
-      console.error('Gemini chat error:', error);
-      throw error;
+      this.handleOperationError('Gemini chat error:', error, apiKey);
     }
   }
 
@@ -109,7 +194,6 @@ export class GeminiClient {
     model: string,
     sources: SourceNote[]
   ): Promise<string> {
-    const url = this.getApiUrl(model, apiKey);
     const sourcesContext = this.formatSourcesContext(sources);
 
     const prompt = `You are a research expert. Provide a highly detailed, professional, and comprehensive executive summary and structured outline based ONLY on the sources below. Organize your response in clear sections using Markdown.
@@ -126,14 +210,7 @@ Summary and Outline:`;
     };
 
     try {
-      const response = await requestUrl({
-        url,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
+      const response = await this.sendRequest(apiKey, model, payload);
 
       if (response.status !== 200) {
         throw new Error(`Gemini API error ${response.status}`);
@@ -141,8 +218,7 @@ Summary and Outline:`;
 
       return response.json.candidates?.[0]?.content?.parts?.[0]?.text || '';
     } catch (e) {
-      console.error('Error generating summary:', e);
-      throw e;
+      this.handleOperationError('Error generating summary:', e, apiKey);
     }
   }
 
@@ -151,7 +227,6 @@ Summary and Outline:`;
     model: string,
     sources: SourceNote[]
   ): Promise<string> {
-    const url = this.getApiUrl(model, apiKey);
     const sourcesContext = this.formatSourcesContext(sources);
 
     const prompt = `Based ONLY on the sources provided below, compile a list of the most important Frequently Asked Questions (FAQs) and their corresponding answers. The FAQs should cover the key facts, themes, and details in the sources. Format the output in Markdown with bold questions and clean bullet points or paragraphs for answers.
@@ -168,14 +243,7 @@ Frequently Asked Questions:`;
     };
 
     try {
-      const response = await requestUrl({
-        url,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
+      const response = await this.sendRequest(apiKey, model, payload);
 
       if (response.status !== 200) {
         throw new Error(`Gemini API error ${response.status}`);
@@ -183,8 +251,7 @@ Frequently Asked Questions:`;
 
       return response.json.candidates?.[0]?.content?.parts?.[0]?.text || '';
     } catch (e) {
-      console.error('Error generating FAQ:', e);
-      throw e;
+      this.handleOperationError('Error generating FAQ:', e, apiKey);
     }
   }
 
@@ -193,7 +260,6 @@ Frequently Asked Questions:`;
     model: string,
     sources: SourceNote[]
   ): Promise<PodcastTranscript> {
-    const url = this.getApiUrl(model, apiKey);
     const sourcesContext = this.formatSourcesContext(sources);
 
     const prompt = `You are an AI podcast producer. Create a highly engaging, professional podcast transcript where two speakers, Sofia (the inquisitive host) and Lucas (the domain expert), discuss the source materials provided.
@@ -232,17 +298,11 @@ JSON Schema:
     };
 
     try {
-      const response = await requestUrl({
-        url,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
+      const response = await this.sendRequest(apiKey, model, payload);
 
       if (response.status !== 200) {
-        throw new Error(`Gemini API error ${response.status}: ${response.text}`);
+        const safeText = this.sanitizeErrorMessage(response.text || '', apiKey);
+        throw new Error(`Gemini API error ${response.status}: ${safeText}`);
       }
 
       const parsed: PodcastTranscript = JSON.parse(response.json.candidates?.[0]?.content?.parts?.[0]?.text || '{}');
@@ -253,8 +313,7 @@ JSON Schema:
 
       return parsed;
     } catch (e) {
-      console.error('Error generating podcast script:', e);
-      throw e;
+      this.handleOperationError('Error generating podcast script:', e, apiKey);
     }
   }
 
@@ -263,7 +322,6 @@ JSON Schema:
     model: string,
     sources: SourceNote[]
   ): Promise<string> {
-    const url = this.getApiUrl(model, apiKey);
     const sourcesContext = this.formatSourcesContext(sources);
 
     const prompt = `Based ONLY on the sources provided below, generate a professional slide presentation in Markdown.
@@ -285,14 +343,7 @@ Slide Presentation in Markdown:`;
     };
 
     try {
-      const response = await requestUrl({
-        url,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
+      const response = await this.sendRequest(apiKey, model, payload);
 
       if (response.status !== 200) {
         throw new Error(`Gemini API error ${response.status}`);
@@ -300,8 +351,7 @@ Slide Presentation in Markdown:`;
 
       return response.json.candidates?.[0]?.content?.parts?.[0]?.text || '';
     } catch (e) {
-      console.error('Error generating presentation:', e);
-      throw e;
+      this.handleOperationError('Error generating presentation:', e, apiKey);
     }
   }
 
@@ -310,7 +360,6 @@ Slide Presentation in Markdown:`;
     model: string,
     sources: SourceNote[]
   ): Promise<string> {
-    const url = this.getApiUrl(model, apiKey);
     const sourcesContext = this.formatSourcesContext(sources);
 
     const prompt = `Based ONLY on the sources provided below, construct a visual Mind Map using Mermaid.js syntax.
@@ -338,14 +387,7 @@ Mermaid Mind Map:`;
     };
 
     try {
-      const response = await requestUrl({
-        url,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
+      const response = await this.sendRequest(apiKey, model, payload);
 
       if (response.status !== 200) {
         throw new Error(`Gemini API error ${response.status}`);
@@ -353,8 +395,7 @@ Mermaid Mind Map:`;
 
       return response.json.candidates?.[0]?.content?.parts?.[0]?.text || '';
     } catch (e) {
-      console.error('Error generating mind map:', e);
-      throw e;
+      this.handleOperationError('Error generating mind map:', e, apiKey);
     }
   }
 }
