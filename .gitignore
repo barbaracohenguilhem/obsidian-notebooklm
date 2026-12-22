@@ -2,3 +2,5 @@ node_modules/
 open-notebook/
 dist/
 .DS_Store
+main.js
+obsidian-notebooklm.zip
