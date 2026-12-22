@@ -1,4 +1,4 @@
-import { requestUrl } from 'obsidian';
+import { requestUrl, RequestUrlParam, RequestUrlResponse } from 'obsidian';
 import { ChatMessage, SourceNote, PodcastTranscript } from './types';
 
 export class GeminiClient {
@@ -6,22 +6,93 @@ export class GeminiClient {
     return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
   }
 
+  private static postGenerateContent(
+    apiKey: string,
+    model: string,
+    payload: Record<string, unknown>,
+    options?: { throwOnHttpError?: boolean }
+  ): Promise<RequestUrlResponse> {
+    const params: RequestUrlParam = {
+      url: this.getApiUrl(model, apiKey),
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify(payload),
+    };
+
+    if (options?.throwOnHttpError !== undefined) {
+      params.throw = options.throwOnHttpError;
+    }
+
+    return requestUrl(params);
+  }
+
+  private static async generateText(
+    apiKey: string,
+    model: string,
+    payload: Record<string, unknown>,
+    errorLabel: string,
+    options?: { requireNonEmpty?: boolean }
+  ): Promise<string> {
+    try {
+      const response = await this.postGenerateContent(apiKey, model, payload);
+
+      if (response.status !== 200) {
+        const details = response.text ? `: ${response.text}` : '';
+        throw new Error(`Gemini API error ${response.status}${details}`);
+      }
+
+      const textResponse: string | undefined = response.json.candidates?.[0]?.content?.parts?.[0]?.text;
+
+      if (options?.requireNonEmpty && !textResponse) {
+        throw new Error('No response content returned from Gemini API');
+      }
+
+      return textResponse || '';
+    } catch (error) {
+      console.error(`${errorLabel}:`, error);
+      throw error;
+    }
+  }
+
+  private static generateFromSources(
+    apiKey: string,
+    model: string,
+    sources: SourceNote[],
+    buildPrompt: (sourcesContext: string) => string,
+    temperature: number,
+    errorLabel: string
+  ): Promise<string> {
+    const sourcesContext = this.formatSourcesContext(sources);
+    const prompt = buildPrompt(sourcesContext);
+
+    return this.generateText(
+      apiKey,
+      model,
+      {
+        contents: [{ role: 'user', parts: [{ text: prompt }] }],
+        systemInstruction: {
+          parts: [{ text: this.UNTRUSTED_SOURCES_POLICY }],
+        },
+        generationConfig: {
+          temperature,
+        },
+      },
+      errorLabel
+    );
+  }
+
   static async validateApiKey(apiKey: string, model: string = 'gemini-2.5-flash'): Promise<boolean> {
     try {
-      const url = this.getApiUrl(model, apiKey);
-      const payload = {
-        contents: [{ role: 'user', parts: [{ text: 'ping' }] }]
-      };
-
-      const response = await requestUrl({
-        url,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
+      const response = await this.postGenerateContent(
+        apiKey,
+        model,
+        {
+          contents: [{ role: 'user', parts: [{ text: 'ping' }] }],
         },
-        body: JSON.stringify(payload),
-        throw: false,
-      });
+        { throwOnHttpError: false }
+      );
 
       return response.status === 200;
     } catch (e) {
@@ -78,8 +149,6 @@ export class GeminiClient {
     sources: SourceNote[],
     systemPrompt?: string
   ): Promise<string> {
-    const url = this.getApiUrl(model, apiKey);
-
     // Keep systemInstruction strictly limited to trusted developer and user instructions
     const sourcesContext = this.formatSourcesContext(sources);
     const fullSystemInstruction =
@@ -122,32 +191,7 @@ export class GeminiClient {
       },
     };
 
-    try {
-      const response = await requestUrl({
-        url,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
-
-      if (response.status !== 200) {
-        throw new Error(`Gemini API returned error code ${response.status}: ${response.text}`);
-      }
-
-      const responseJson = response.json;
-      const textResponse = responseJson.candidates?.[0]?.content?.parts?.[0]?.text;
-      
-      if (!textResponse) {
-        throw new Error('No response content returned from Gemini API');
-      }
-
-      return textResponse;
-    } catch (error) {
-      console.error('Gemini chat error:', error);
-      throw error;
-    }
+    return this.generateText(apiKey, model, payload, 'Gemini chat error', { requireNonEmpty: true });
   }
 
   static async generateSummary(
@@ -155,44 +199,18 @@ export class GeminiClient {
     model: string,
     sources: SourceNote[]
   ): Promise<string> {
-    const url = this.getApiUrl(model, apiKey);
-    const sourcesContext = this.formatSourcesContext(sources);
-
-    const prompt = `You are a research expert. Provide a highly detailed, professional, and comprehensive executive summary and structured outline based ONLY on the sources below. Organize your response in clear sections using Markdown.
+    return this.generateFromSources(
+      apiKey,
+      model,
+      sources,
+      (sourcesContext) => `You are a research expert. Provide a highly detailed, professional, and comprehensive executive summary and structured outline based ONLY on the sources below. Organize your response in clear sections using Markdown.
 
 ${sourcesContext}
 
-Summary and Outline:`;
-
-    const payload = {
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      systemInstruction: {
-        parts: [{ text: this.UNTRUSTED_SOURCES_POLICY }],
-      },
-      generationConfig: {
-        temperature: 0.2,
-      },
-    };
-
-    try {
-      const response = await requestUrl({
-        url,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
-
-      if (response.status !== 200) {
-        throw new Error(`Gemini API error ${response.status}`);
-      }
-
-      return response.json.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    } catch (e) {
-      console.error('Error generating summary:', e);
-      throw e;
-    }
+Summary and Outline:`,
+      0.2,
+      'Error generating summary'
+    );
   }
 
   static async generateFAQ(
@@ -200,44 +218,18 @@ Summary and Outline:`;
     model: string,
     sources: SourceNote[]
   ): Promise<string> {
-    const url = this.getApiUrl(model, apiKey);
-    const sourcesContext = this.formatSourcesContext(sources);
-
-    const prompt = `Based ONLY on the sources provided below, compile a list of the most important Frequently Asked Questions (FAQs) and their corresponding answers. The FAQs should cover the key facts, themes, and details in the sources. Format the output in Markdown with bold questions and clean bullet points or paragraphs for answers.
+    return this.generateFromSources(
+      apiKey,
+      model,
+      sources,
+      (sourcesContext) => `Based ONLY on the sources provided below, compile a list of the most important Frequently Asked Questions (FAQs) and their corresponding answers. The FAQs should cover the key facts, themes, and details in the sources. Format the output in Markdown with bold questions and clean bullet points or paragraphs for answers.
 
 ${sourcesContext}
 
-Frequently Asked Questions:`;
-
-    const payload = {
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      systemInstruction: {
-        parts: [{ text: this.UNTRUSTED_SOURCES_POLICY }],
-      },
-      generationConfig: {
-        temperature: 0.3,
-      },
-    };
-
-    try {
-      const response = await requestUrl({
-        url,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
-
-      if (response.status !== 200) {
-        throw new Error(`Gemini API error ${response.status}`);
-      }
-
-      return response.json.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    } catch (e) {
-      console.error('Error generating FAQ:', e);
-      throw e;
-    }
+Frequently Asked Questions:`,
+      0.3,
+      'Error generating FAQ'
+    );
   }
 
   static async generatePodcast(
@@ -245,7 +237,6 @@ Frequently Asked Questions:`;
     model: string,
     sources: SourceNote[]
   ): Promise<PodcastTranscript> {
-    const url = this.getApiUrl(model, apiKey);
     const sourcesContext = this.formatSourcesContext(sources);
 
     const prompt = `You are an AI podcast producer. Create a highly engaging, professional podcast transcript where two speakers, Sofia (the inquisitive host) and Lucas (the domain expert), discuss the source materials provided.
@@ -286,21 +277,10 @@ JSON Schema:
       },
     };
 
+    const rawText = await this.generateText(apiKey, model, payload, 'Error generating podcast script');
+
     try {
-      const response = await requestUrl({
-        url,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
-
-      if (response.status !== 200) {
-        throw new Error(`Gemini API error ${response.status}: ${response.text}`);
-      }
-
-      const parsed: PodcastTranscript = JSON.parse(response.json.candidates?.[0]?.content?.parts?.[0]?.text || '{}');
+      const parsed: PodcastTranscript = JSON.parse(rawText || '{}');
       
       if (!parsed.transcript || !Array.isArray(parsed.transcript)) {
         throw new Error('Invalid podcast JSON structure returned');
@@ -318,10 +298,11 @@ JSON Schema:
     model: string,
     sources: SourceNote[]
   ): Promise<string> {
-    const url = this.getApiUrl(model, apiKey);
-    const sourcesContext = this.formatSourcesContext(sources);
-
-    const prompt = `Based ONLY on the sources provided below, generate a professional slide presentation in Markdown.
+    return this.generateFromSources(
+      apiKey,
+      model,
+      sources,
+      (sourcesContext) => `Based ONLY on the sources provided below, generate a professional slide presentation in Markdown.
     Use Obsidian's slide separator "---" on a new line to separate each slide.
     Each slide should have:
     1. A clear header (e.g. "# Slide Title")
@@ -330,37 +311,10 @@ JSON Schema:
 
 ${sourcesContext}
 
-Slide Presentation in Markdown:`;
-
-    const payload = {
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      systemInstruction: {
-        parts: [{ text: this.UNTRUSTED_SOURCES_POLICY }],
-      },
-      generationConfig: {
-        temperature: 0.4,
-      },
-    };
-
-    try {
-      const response = await requestUrl({
-        url,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
-
-      if (response.status !== 200) {
-        throw new Error(`Gemini API error ${response.status}`);
-      }
-
-      return response.json.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    } catch (e) {
-      console.error('Error generating presentation:', e);
-      throw e;
-    }
+Slide Presentation in Markdown:`,
+      0.4,
+      'Error generating presentation'
+    );
   }
 
   static async generateMindMap(
@@ -368,10 +322,11 @@ Slide Presentation in Markdown:`;
     model: string,
     sources: SourceNote[]
   ): Promise<string> {
-    const url = this.getApiUrl(model, apiKey);
-    const sourcesContext = this.formatSourcesContext(sources);
-
-    const prompt = `Based ONLY on the sources provided below, construct a visual Mind Map using Mermaid.js syntax.
+    return this.generateFromSources(
+      apiKey,
+      model,
+      sources,
+      (sourcesContext) => `Based ONLY on the sources provided below, construct a visual Mind Map using Mermaid.js syntax.
     Use the Mermaid.js "mindmap" keyword. For example:
     \`\`\`mermaid
     mindmap
@@ -386,37 +341,10 @@ Slide Presentation in Markdown:`;
 
 ${sourcesContext}
 
-Mermaid Mind Map:`;
-
-    const payload = {
-      contents: [{ role: 'user', parts: [{ text: prompt }] }],
-      systemInstruction: {
-        parts: [{ text: this.UNTRUSTED_SOURCES_POLICY }],
-      },
-      generationConfig: {
-        temperature: 0.3,
-      },
-    };
-
-    try {
-      const response = await requestUrl({
-        url,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-        },
-        body: JSON.stringify(payload),
-      });
-
-      if (response.status !== 200) {
-        throw new Error(`Gemini API error ${response.status}`);
-      }
-
-      return response.json.candidates?.[0]?.content?.parts?.[0]?.text || '';
-    } catch (e) {
-      console.error('Error generating mind map:', e);
-      throw e;
-    }
+Mermaid Mind Map:`,
+      0.3,
+      'Error generating mind map'
+    );
   }
 }
 

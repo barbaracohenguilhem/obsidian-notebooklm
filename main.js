@@ -24485,21 +24485,65 @@ var GeminiClient = class {
   static getApiUrl(model, apiKey) {
     return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
   }
+  static postGenerateContent(apiKey, model, payload, options) {
+    const params = {
+      url: this.getApiUrl(model, apiKey),
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(payload)
+    };
+    if (options?.throwOnHttpError !== void 0) {
+      params.throw = options.throwOnHttpError;
+    }
+    return (0, import_obsidian.requestUrl)(params);
+  }
+  static async generateText(apiKey, model, payload, errorLabel, options) {
+    try {
+      const response = await this.postGenerateContent(apiKey, model, payload);
+      if (response.status !== 200) {
+        const details = response.text ? `: ${response.text}` : "";
+        throw new Error(`Gemini API error ${response.status}${details}`);
+      }
+      const textResponse = response.json.candidates?.[0]?.content?.parts?.[0]?.text;
+      if (options?.requireNonEmpty && !textResponse) {
+        throw new Error("No response content returned from Gemini API");
+      }
+      return textResponse || "";
+    } catch (error) {
+      console.error(`${errorLabel}:`, error);
+      throw error;
+    }
+  }
+  static generateFromSources(apiKey, model, sources, buildPrompt, temperature, errorLabel) {
+    const sourcesContext = this.formatSourcesContext(sources);
+    const prompt = buildPrompt(sourcesContext);
+    return this.generateText(
+      apiKey,
+      model,
+      {
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        systemInstruction: {
+          parts: [{ text: this.UNTRUSTED_SOURCES_POLICY }]
+        },
+        generationConfig: {
+          temperature
+        }
+      },
+      errorLabel
+    );
+  }
   static async validateApiKey(apiKey, model = "gemini-2.5-flash") {
     try {
-      const url = this.getApiUrl(model, apiKey);
-      const payload = {
-        contents: [{ role: "user", parts: [{ text: "ping" }] }]
-      };
-      const response = await (0, import_obsidian.requestUrl)({
-        url,
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
+      const response = await this.postGenerateContent(
+        apiKey,
+        model,
+        {
+          contents: [{ role: "user", parts: [{ text: "ping" }] }]
         },
-        body: JSON.stringify(payload),
-        throw: false
-      });
+        { throwOnHttpError: false }
+      );
       return response.status === 200;
     } catch (e) {
       console.error("API key validation error:", e);
@@ -24535,7 +24579,6 @@ var GeminiClient = class {
     ].join("\n");
   }
   static async chat(apiKey, model, messages, sources, systemPrompt) {
-    const url = this.getApiUrl(model, apiKey);
     const sourcesContext = this.formatSourcesContext(sources);
     const fullSystemInstruction = (systemPrompt || "You are a helpful research assistant.") + (sourcesContext ? `
 
@@ -24572,101 +24615,37 @@ Citation instruction: Cite the source note you are referencing by using Obsidian
         temperature: 0.3
       }
     };
-    try {
-      const response = await (0, import_obsidian.requestUrl)({
-        url,
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
-      if (response.status !== 200) {
-        throw new Error(`Gemini API returned error code ${response.status}: ${response.text}`);
-      }
-      const responseJson = response.json;
-      const textResponse = responseJson.candidates?.[0]?.content?.parts?.[0]?.text;
-      if (!textResponse) {
-        throw new Error("No response content returned from Gemini API");
-      }
-      return textResponse;
-    } catch (error) {
-      console.error("Gemini chat error:", error);
-      throw error;
-    }
+    return this.generateText(apiKey, model, payload, "Gemini chat error", { requireNonEmpty: true });
   }
   static async generateSummary(apiKey, model, sources) {
-    const url = this.getApiUrl(model, apiKey);
-    const sourcesContext = this.formatSourcesContext(sources);
-    const prompt = `You are a research expert. Provide a highly detailed, professional, and comprehensive executive summary and structured outline based ONLY on the sources below. Organize your response in clear sections using Markdown.
+    return this.generateFromSources(
+      apiKey,
+      model,
+      sources,
+      (sourcesContext) => `You are a research expert. Provide a highly detailed, professional, and comprehensive executive summary and structured outline based ONLY on the sources below. Organize your response in clear sections using Markdown.
 
 ${sourcesContext}
 
-Summary and Outline:`;
-    const payload = {
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      systemInstruction: {
-        parts: [{ text: this.UNTRUSTED_SOURCES_POLICY }]
-      },
-      generationConfig: {
-        temperature: 0.2
-      }
-    };
-    try {
-      const response = await (0, import_obsidian.requestUrl)({
-        url,
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
-      if (response.status !== 200) {
-        throw new Error(`Gemini API error ${response.status}`);
-      }
-      return response.json.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    } catch (e) {
-      console.error("Error generating summary:", e);
-      throw e;
-    }
+Summary and Outline:`,
+      0.2,
+      "Error generating summary"
+    );
   }
   static async generateFAQ(apiKey, model, sources) {
-    const url = this.getApiUrl(model, apiKey);
-    const sourcesContext = this.formatSourcesContext(sources);
-    const prompt = `Based ONLY on the sources provided below, compile a list of the most important Frequently Asked Questions (FAQs) and their corresponding answers. The FAQs should cover the key facts, themes, and details in the sources. Format the output in Markdown with bold questions and clean bullet points or paragraphs for answers.
+    return this.generateFromSources(
+      apiKey,
+      model,
+      sources,
+      (sourcesContext) => `Based ONLY on the sources provided below, compile a list of the most important Frequently Asked Questions (FAQs) and their corresponding answers. The FAQs should cover the key facts, themes, and details in the sources. Format the output in Markdown with bold questions and clean bullet points or paragraphs for answers.
 
 ${sourcesContext}
 
-Frequently Asked Questions:`;
-    const payload = {
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      systemInstruction: {
-        parts: [{ text: this.UNTRUSTED_SOURCES_POLICY }]
-      },
-      generationConfig: {
-        temperature: 0.3
-      }
-    };
-    try {
-      const response = await (0, import_obsidian.requestUrl)({
-        url,
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
-      if (response.status !== 200) {
-        throw new Error(`Gemini API error ${response.status}`);
-      }
-      return response.json.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    } catch (e) {
-      console.error("Error generating FAQ:", e);
-      throw e;
-    }
+Frequently Asked Questions:`,
+      0.3,
+      "Error generating FAQ"
+    );
   }
   static async generatePodcast(apiKey, model, sources) {
-    const url = this.getApiUrl(model, apiKey);
     const sourcesContext = this.formatSourcesContext(sources);
     const prompt = `You are an AI podcast producer. Create a highly engaging, professional podcast transcript where two speakers, Sofia (the inquisitive host) and Lucas (the domain expert), discuss the source materials provided.
     
@@ -24704,19 +24683,9 @@ JSON Schema:
         responseMimeType: "application/json"
       }
     };
+    const rawText = await this.generateText(apiKey, model, payload, "Error generating podcast script");
     try {
-      const response = await (0, import_obsidian.requestUrl)({
-        url,
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
-      if (response.status !== 200) {
-        throw new Error(`Gemini API error ${response.status}: ${response.text}`);
-      }
-      const parsed = JSON.parse(response.json.candidates?.[0]?.content?.parts?.[0]?.text || "{}");
+      const parsed = JSON.parse(rawText || "{}");
       if (!parsed.transcript || !Array.isArray(parsed.transcript)) {
         throw new Error("Invalid podcast JSON structure returned");
       }
@@ -24727,9 +24696,11 @@ JSON Schema:
     }
   }
   static async generatePresentation(apiKey, model, sources) {
-    const url = this.getApiUrl(model, apiKey);
-    const sourcesContext = this.formatSourcesContext(sources);
-    const prompt = `Based ONLY on the sources provided below, generate a professional slide presentation in Markdown.
+    return this.generateFromSources(
+      apiKey,
+      model,
+      sources,
+      (sourcesContext) => `Based ONLY on the sources provided below, generate a professional slide presentation in Markdown.
     Use Obsidian's slide separator "---" on a new line to separate each slide.
     Each slide should have:
     1. A clear header (e.g. "# Slide Title")
@@ -24738,38 +24709,17 @@ JSON Schema:
 
 ${sourcesContext}
 
-Slide Presentation in Markdown:`;
-    const payload = {
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      systemInstruction: {
-        parts: [{ text: this.UNTRUSTED_SOURCES_POLICY }]
-      },
-      generationConfig: {
-        temperature: 0.4
-      }
-    };
-    try {
-      const response = await (0, import_obsidian.requestUrl)({
-        url,
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
-      if (response.status !== 200) {
-        throw new Error(`Gemini API error ${response.status}`);
-      }
-      return response.json.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    } catch (e) {
-      console.error("Error generating presentation:", e);
-      throw e;
-    }
+Slide Presentation in Markdown:`,
+      0.4,
+      "Error generating presentation"
+    );
   }
   static async generateMindMap(apiKey, model, sources) {
-    const url = this.getApiUrl(model, apiKey);
-    const sourcesContext = this.formatSourcesContext(sources);
-    const prompt = `Based ONLY on the sources provided below, construct a visual Mind Map using Mermaid.js syntax.
+    return this.generateFromSources(
+      apiKey,
+      model,
+      sources,
+      (sourcesContext) => `Based ONLY on the sources provided below, construct a visual Mind Map using Mermaid.js syntax.
     Use the Mermaid.js "mindmap" keyword. For example:
     \`\`\`mermaid
     mindmap
@@ -24784,33 +24734,10 @@ Slide Presentation in Markdown:`;
 
 ${sourcesContext}
 
-Mermaid Mind Map:`;
-    const payload = {
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      systemInstruction: {
-        parts: [{ text: this.UNTRUSTED_SOURCES_POLICY }]
-      },
-      generationConfig: {
-        temperature: 0.3
-      }
-    };
-    try {
-      const response = await (0, import_obsidian.requestUrl)({
-        url,
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
-      if (response.status !== 200) {
-        throw new Error(`Gemini API error ${response.status}`);
-      }
-      return response.json.candidates?.[0]?.content?.parts?.[0]?.text || "";
-    } catch (e) {
-      console.error("Error generating mind map:", e);
-      throw e;
-    }
+Mermaid Mind Map:`,
+      0.3,
+      "Error generating mind map"
+    );
   }
 };
 
