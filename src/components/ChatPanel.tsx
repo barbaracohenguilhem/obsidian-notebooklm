@@ -4,6 +4,7 @@ import { Send, FileSearch, Sparkles, HelpCircle, AlertCircle } from 'lucide-reac
 import { ChatMessage, SourceNote } from '../types';
 import { GeminiClient } from '../GeminiClient';
 import { ObsidianMarkdown } from './ObsidianMarkdown';
+import { IconButton, VisuallyHidden } from './AccessibleControls';
 
 interface ChatPanelProps {
   app: App;
@@ -30,6 +31,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 }) => {
   const [input, setInput] = React.useState('');
   const chatEndRef = React.useRef<HTMLDivElement>(null);
+  const chatInputId = React.useId();
 
   // Auto-scroll to bottom of chat
   React.useEffect(() => {
@@ -113,12 +115,12 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       {/* Grounding Banner */}
       <div className="notebooklm-grounding-banner" style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <div className="notebooklm-grounding-title" style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
-          <FileSearch size={14} />
+          <FileSearch size={14} aria-hidden="true" />
           {activeSources.length > 0 ? (
             <span>Grounded in {activeSources.length} sources (~{Math.round(countTotalWords() * 1.35).toLocaleString()} tokens)</span>
           ) : (
             <span style={{ color: 'var(--text-warning)', display: 'flex', alignItems: 'center', gap: '4px' }}>
-              <AlertCircle size={14} /> No sources added (using general knowledge)
+              <AlertCircle size={14} aria-hidden="true" /> No sources added (using general knowledge)
             </span>
           )}
         </div>
@@ -138,7 +140,7 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       <div className="notebooklm-chat-history">
         {messages.length === 0 ? (
           <div className="notebooklm-empty-state" style={{ marginTop: '40px' }}>
-            <Sparkles size={32} className="notebooklm-empty-state-icon" style={{ color: 'var(--interactive-accent)' }} />
+            <Sparkles size={32} aria-hidden="true" className="notebooklm-empty-state-icon" style={{ color: 'var(--interactive-accent)' }} />
             <h3>Ask questions about your sources</h3>
             <p style={{ maxWidth: '280px', fontSize: '0.85em' }}>
               Your queries are grounded in the active notes. You can summarize, extract information, or search for connections.
@@ -165,15 +167,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
       {activeSources.length > 0 && !isLoading && (
         <div className="notebooklm-quick-prompts">
           <button className="notebooklm-quick-prompt-btn" onClick={() => handleQuickPrompt('summary')}>
-            <Sparkles size={11} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+            <Sparkles size={11} aria-hidden="true" style={{ marginRight: '4px', verticalAlign: 'middle' }} />
             Summarize Themes
           </button>
           <button className="notebooklm-quick-prompt-btn" onClick={() => handleQuickPrompt('questions')}>
-            <HelpCircle size={11} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+            <HelpCircle size={11} aria-hidden="true" style={{ marginRight: '4px', verticalAlign: 'middle' }} />
             Key Questions
           </button>
           <button className="notebooklm-quick-prompt-btn" onClick={() => handleQuickPrompt('gaps')}>
-            <AlertCircle size={11} style={{ marginRight: '4px', verticalAlign: 'middle' }} />
+            <AlertCircle size={11} aria-hidden="true" style={{ marginRight: '4px', verticalAlign: 'middle' }} />
             Contradictions/Gaps
           </button>
         </div>
@@ -181,7 +183,11 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
 
       {/* Input Form */}
       <div className="notebooklm-chat-input-bar">
+        <VisuallyHidden as="label" htmlFor={chatInputId}>
+          Ask a question about your sources
+        </VisuallyHidden>
         <textarea
+          id={chatInputId}
           className="notebooklm-chat-textarea"
           placeholder={activeSources.length > 0 ? "Ask a question about your sources..." : "Add sources or ask a general question..."}
           value={input}
@@ -189,13 +195,15 @@ export const ChatPanel: React.FC<ChatPanelProps> = ({
           onChange={(e) => setInput(e.target.value)}
           onKeyDown={handleKeyDown}
         />
-        <button
+        <IconButton
           className="notebooklm-chat-send-btn"
+          label="Send message"
+          title="Send message"
           disabled={!input.trim() || isLoading}
           onClick={() => handleSend(input)}
         >
           <Send size={15} />
-        </button>
+        </IconButton>
       </div>
     </div>
   );

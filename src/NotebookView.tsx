@@ -6,6 +6,7 @@ import { SourceNote, ChatMessage } from './types';
 import { SourcesPanel } from './components/SourcesPanel';
 import { ChatPanel } from './components/ChatPanel';
 import { StudioPanel } from './components/StudioPanel';
+import { IconButton } from './components/AccessibleControls';
 
 interface NotebookViewProps {
   plugin: NotebookLMPlugin;
@@ -23,6 +24,7 @@ export const NotebookView: React.FC<NotebookViewProps> = ({ plugin, app }) => {
   const [isSidebarCollapsed, setIsSidebarCollapsed] = React.useState(false);
   const [isLoading, setIsLoading] = React.useState(false);
   const [loadingText, setLoadingText] = React.useState('Loading...');
+  const sidebarId = React.useId();
 
   // Update local settings if settings are updated inside Obsidian
   React.useEffect(() => {
@@ -60,7 +62,7 @@ export const NotebookView: React.FC<NotebookViewProps> = ({ plugin, app }) => {
   if (!apiKey) {
     return (
       <div className="notebooklm-api-warning">
-        <AlertTriangle size={36} style={{ color: 'var(--text-warning)' }} />
+        <AlertTriangle size={36} aria-hidden="true" style={{ color: 'var(--text-warning)' }} />
         <div className="notebooklm-warning-box">
           <div className="notebooklm-warning-title">API Key Required</div>
           <div className="notebooklm-warning-desc">
@@ -68,7 +70,7 @@ export const NotebookView: React.FC<NotebookViewProps> = ({ plugin, app }) => {
           </div>
         </div>
         <button className="notebooklm-settings-link-btn" onClick={handleOpenSettings}>
-          <Key size={14} style={{ marginRight: '6px', verticalAlign: 'middle' }} />
+          <Key size={14} aria-hidden="true" style={{ marginRight: '6px', verticalAlign: 'middle' }} />
           Configure API Key
         </button>
       </div>
@@ -84,16 +86,19 @@ export const NotebookView: React.FC<NotebookViewProps> = ({ plugin, app }) => {
   return (
     <div className="notebooklm-main-layout">
       {/* Left Sidebar: Sources list */}
-      <div className={`notebooklm-sidebar ${isSidebarCollapsed ? 'collapsed' : ''}`}>
+      <div id={sidebarId} className={`notebooklm-sidebar ${isSidebarCollapsed ? 'collapsed' : ''}`}>
         <div className="notebooklm-sidebar-header">
           <span>Sources Context</span>
-          <button 
-            className="notebooklm-collapse-btn" 
+          <IconButton
+            className="notebooklm-collapse-btn"
+            label="Collapse sidebar"
+            title="Collapse sidebar"
+            aria-expanded={!isSidebarCollapsed}
+            aria-controls={sidebarId}
             onClick={() => setIsSidebarCollapsed(true)}
-            title="Collapse Sidebar"
           >
             <SidebarClose size={14} />
-          </button>
+          </IconButton>
         </div>
         <SourcesPanel
           app={app}
@@ -109,16 +114,19 @@ export const NotebookView: React.FC<NotebookViewProps> = ({ plugin, app }) => {
         <div className="notebooklm-header">
           <div className="notebooklm-title-section">
             {isSidebarCollapsed && (
-              <button 
-                className="notebooklm-collapse-btn" 
+              <IconButton
+                className="notebooklm-collapse-btn"
+                label="Expand sidebar"
+                title="Expand sidebar"
+                aria-expanded={!isSidebarCollapsed}
+                aria-controls={sidebarId}
                 onClick={() => setIsSidebarCollapsed(false)}
-                title="Expand Sidebar"
               >
                 <SidebarOpen size={14} />
-              </button>
+              </IconButton>
             )}
             <span style={{ fontWeight: 600, fontSize: '0.95em', display: 'flex', alignItems: 'center', gap: '6px' }}>
-              <BookOpen size={16} style={{ color: 'var(--interactive-accent)' }} />
+              <BookOpen size={16} aria-hidden="true" style={{ color: 'var(--interactive-accent)' }} />
               NotebookLM
             </span>
           </div>
@@ -129,14 +137,14 @@ export const NotebookView: React.FC<NotebookViewProps> = ({ plugin, app }) => {
               className={`notebooklm-tab ${activeTab === 'chat' ? 'active' : ''}`}
               onClick={() => setActiveTab('chat')}
             >
-              <MessageSquare size={13} />
+              <MessageSquare size={13} aria-hidden="true" />
               Chat
             </button>
             <button 
               className={`notebooklm-tab ${activeTab === 'studio' ? 'active' : ''}`}
               onClick={() => setActiveTab('studio')}
             >
-              <Sparkles size={13} />
+              <Sparkles size={13} aria-hidden="true" />
               Studio
             </button>
           </div>

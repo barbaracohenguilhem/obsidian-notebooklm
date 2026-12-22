@@ -2,6 +2,7 @@ import * as React from 'react';
 import { App, TFile } from 'obsidian';
 import { Plus, Trash2, FileText, Search, FolderPlus } from 'lucide-react';
 import { SourceNote } from '../types';
+import { IconButton, VisuallyHidden } from './AccessibleControls';
 
 interface SourcesPanelProps {
   app: App;
@@ -19,6 +20,7 @@ export const SourcesPanel: React.FC<SourcesPanelProps> = ({
   const [searchQuery, setSearchQuery] = React.useState('');
   const [suggestions, setSuggestions] = React.useState<TFile[]>([]);
   const [showSuggestions, setShowSuggestions] = React.useState(false);
+  const searchInputId = React.useId();
 
   // Filter vault notes based on search query
   React.useEffect(() => {
@@ -148,7 +150,7 @@ export const SourcesPanel: React.FC<SourcesPanelProps> = ({
           onClick={handleAddActiveNote}
           style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '8px 4px', fontSize: '0.85em' }}
         >
-          <Plus size={14} />
+          <Plus size={14} aria-hidden="true" />
           Current Note
         </button>
         <button 
@@ -156,16 +158,20 @@ export const SourcesPanel: React.FC<SourcesPanelProps> = ({
           onClick={handleAddActiveFolder}
           style={{ flex: 1, display: 'flex', alignItems: 'center', justifyContent: 'center', gap: '6px', padding: '8px 4px', fontSize: '0.85em' }}
         >
-          <FolderPlus size={14} />
+          <FolderPlus size={14} aria-hidden="true" />
           Active Folder
         </button>
       </div>
 
       {/* Note Search Box */}
       <div className="notebooklm-search-container">
+        <VisuallyHidden as="label" htmlFor={searchInputId}>
+          Search notes in vault
+        </VisuallyHidden>
         <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-          <Search size={14} style={{ position: 'absolute', left: '10px', color: 'var(--text-muted)' }} />
+          <Search size={14} aria-hidden="true" style={{ position: 'absolute', left: '10px', color: 'var(--text-muted)' }} />
           <input
+            id={searchInputId}
             type="text"
             className="notebooklm-search-input"
             style={{ paddingLeft: '32px' }}
@@ -205,7 +211,7 @@ export const SourcesPanel: React.FC<SourcesPanelProps> = ({
 
         {activeSources.length === 0 ? (
           <div className="notebooklm-empty-state" style={{ padding: '20px 10px', border: '1px dashed var(--border-color)', borderRadius: '8px' }}>
-            <FileText size={24} className="notebooklm-empty-state-icon" />
+            <FileText size={24} aria-hidden="true" className="notebooklm-empty-state-icon" />
             <p style={{ fontSize: '0.8em', margin: 0 }}>No sources added yet. Add the active note or search vault notes.</p>
           </div>
         ) : (
@@ -213,13 +219,14 @@ export const SourcesPanel: React.FC<SourcesPanelProps> = ({
             <div key={source.path} className="notebooklm-source-card">
               <div className="notebooklm-source-card-header">
                 <div className="notebooklm-source-card-title">{source.title}</div>
-                <button
+                <IconButton
                   className="notebooklm-source-card-remove"
+                  label={`Remove source: ${source.title}`}
+                  title={`Remove source: ${source.title}`}
                   onClick={() => onRemoveSource(source.path)}
-                  title="Remove Source"
                 >
                   <Trash2 size={13} />
-                </button>
+                </IconButton>
               </div>
               <div className="notebooklm-source-card-meta">
                 {source.wordCount.toLocaleString()} words
