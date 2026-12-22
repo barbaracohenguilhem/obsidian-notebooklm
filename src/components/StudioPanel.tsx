@@ -4,6 +4,7 @@ import { BookOpen, HelpCircle, Radio, Play, Pause, Copy, Check, FileDown, Presen
 import { SourceNote, PodcastTranscript } from '../types';
 import { GeminiClient } from '../GeminiClient';
 import { ObsidianMarkdown } from './ObsidianMarkdown';
+import { sanitizeMarkdown } from '../utils/sanitizeMarkdown';
 
 interface StudioPanelProps {
   app: App;
@@ -241,7 +242,7 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
   };
 
   const handleCopyToClipboard = () => {
-    navigator.clipboard.writeText(textContent);
+    navigator.clipboard.writeText(sanitizeMarkdown(textContent));
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -263,7 +264,8 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
         count++;
       }
 
-      const fileContent = `# ${title}\n\n${textContent}\n\n*Generated with Obsidian NotebookLM*`;
+      const sanitizedContent = sanitizeMarkdown(textContent);
+      const fileContent = `# ${title}\n\n${sanitizedContent}\n\n*Generated with Obsidian NotebookLM*`;
       await app.vault.create(filename, fileContent);
       setExported(true);
       setTimeout(() => setExported(false), 2000);
