@@ -5,6 +5,18 @@ import { SourceNote, PodcastTranscript } from '../types';
 import { GeminiClient } from '../GeminiClient';
 import { ObsidianMarkdown } from './ObsidianMarkdown';
 
+type StudioResultType = 'none' | 'summary' | 'faq' | 'presentation' | 'mindmap' | 'podcast';
+
+interface GenerationOptions<T> {
+  resultType: Exclude<StudioResultType, 'none'>;
+  loadingText: string;
+  errorLabel: string;
+  run: () => Promise<T>;
+  onSuccess: (result: T) => void;
+  resetTurnIdx?: boolean;
+  errorResultType?: StudioResultType;
+}
+
 interface StudioPanelProps {
   app: App;
   apiKey: string;
@@ -22,7 +34,7 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
   isLoading,
   setIsLoading,
 }) => {
-  const [resultType, setResultType] = React.useState<'none' | 'summary' | 'faq' | 'presentation' | 'mindmap' | 'podcast'>('none');
+  const [resultType, setResultType] = React.useState<StudioResultType>('none');
   const [textContent, setTextContent] = React.useState('');
   const [podcastScript, setPodcastScript] = React.useState<PodcastTranscript | null>(null);
   
@@ -46,123 +58,39 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
     };
   }, []);
 
-  const handleGenerateSummary = async () => {
+  const runGeneration = async <T,>({
+    resultType: nextResultType,
+    loadingText,
+    errorLabel,
+    run,
+    onSuccess,
+    resetTurnIdx = false,
+    errorResultType,
+  }: GenerationOptions<T>) => {
     if (activeSources.length === 0) {
       alert('Please add at least one source note.');
       return;
     }
-    
-    setIsLoading(true);
-    setResultType('summary');
-    setTextContent('Generating summary...');
-    setPodcastScript(null);
-    setIsPlaying(false);
-    if (synthRef.current) synthRef.current.cancel();
-    
-    try {
-      const summary = await GeminiClient.generateSummary(apiKey, model, activeSources);
-      setTextContent(summary);
-    } catch (e) {
-      console.error(e);
-      setTextContent(`Error generating summary: ${e instanceof Error ? e.message : 'Unknown error'}`);
-    } finally {
-      setIsLoading(false);
-    }
-  };
 
-  const handleGenerateFAQ = async () => {
-    if (activeSources.length === 0) {
-      alert('Please add at least one source note.');
-      return;
-    }
-    
     setIsLoading(true);
-    setResultType('faq');
-    setTextContent('Generating FAQ...');
+    setResultType(nextResultType);
+    setTextContent(loadingText);
     setPodcastScript(null);
     setIsPlaying(false);
-    if (synthRef.current) synthRef.current.cancel();
-    
-    try {
-      const faq = await GeminiClient.generateFAQ(apiKey, model, activeSources);
-      setTextContent(faq);
-    } catch (e) {
-      console.error(e);
-      setTextContent(`Error generating FAQ: ${e instanceof Error ? e.message : 'Unknown error'}`);
-    } finally {
-      setIsLoading(false);
+    if (resetTurnIdx) {
+      setCurrentTurnIdx(0);
     }
-  };
+    if (synthRef.current) synthRef.current.cancel();
 
-  const handleGeneratePresentation = async () => {
-    if (activeSources.length === 0) {
-      alert('Please add at least one source note.');
-      return;
-    }
-    
-    setIsLoading(true);
-    setResultType('presentation');
-    setTextContent('Generating presentation slides...');
-    setPodcastScript(null);
-    setIsPlaying(false);
-    if (synthRef.current) synthRef.current.cancel();
-    
     try {
-      const slides = await GeminiClient.generatePresentation(apiKey, model, activeSources);
-      setTextContent(slides);
+      const result = await run();
+      onSuccess(result);
     } catch (e) {
       console.error(e);
-      setTextContent(`Error generating slides: ${e instanceof Error ? e.message : 'Unknown error'}`);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleGenerateMindMap = async () => {
-    if (activeSources.length === 0) {
-      alert('Please add at least one source note.');
-      return;
-    }
-    
-    setIsLoading(true);
-    setResultType('mindmap');
-    setTextContent('Generating visual mind map...');
-    setPodcastScript(null);
-    setIsPlaying(false);
-    if (synthRef.current) synthRef.current.cancel();
-    
-    try {
-      const mindmap = await GeminiClient.generateMindMap(apiKey, model, activeSources);
-      setTextContent(mindmap);
-    } catch (e) {
-      console.error(e);
-      setTextContent(`Error generating mind map: ${e instanceof Error ? e.message : 'Unknown error'}`);
-    } finally {
-      setIsLoading(false);
-    }
-  };
-
-  const handleGeneratePodcast = async () => {
-    if (activeSources.length === 0) {
-      alert('Please add at least one source note.');
-      return;
-    }
-    
-    setIsLoading(true);
-    setResultType('podcast');
-    setTextContent('');
-    setPodcastScript(null);
-    setIsPlaying(false);
-    setCurrentTurnIdx(0);
-    if (synthRef.current) synthRef.current.cancel();
-    
-    try {
-      const script = await GeminiClient.generatePodcast(apiKey, model, activeSources);
-      setPodcastScript(script);
-    } catch (e) {
-      console.error(e);
-      setTextContent(`Error generating podcast script: ${e instanceof Error ? e.message : 'Unknown error'}`);
-      setResultType('summary'); // Show error inside normal container
+      setTextContent(`Error generating ${errorLabel}: ${e instanceof Error ? e.message : 'Unknown error'}`);
+      if (errorResultType) {
+        setResultType(errorResultType);
+      }
     } finally {
       setIsLoading(false);
     }
@@ -296,31 +224,84 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
     <div className="notebooklm-studio-pane">
       {/* Studio Tools Grid */}
       <div className="notebooklm-studio-grid">
-        <button className="notebooklm-studio-btn" onClick={handleGenerateSummary} disabled={isLoading}>
+        <button
+          className="notebooklm-studio-btn"
+          onClick={() => runGeneration({
+            resultType: 'summary',
+            loadingText: 'Generating summary...',
+            errorLabel: 'summary',
+            run: () => GeminiClient.generateSummary(apiKey, model, activeSources),
+            onSuccess: setTextContent,
+          })}
+          disabled={isLoading}
+        >
           <BookOpen size={20} style={{ color: 'var(--text-accent)' }} />
           <div className="notebooklm-studio-btn-title">Summary Guide</div>
           <div className="notebooklm-studio-btn-desc">Concise structured overview</div>
         </button>
 
-        <button className="notebooklm-studio-btn" onClick={handleGenerateFAQ} disabled={isLoading}>
+        <button
+          className="notebooklm-studio-btn"
+          onClick={() => runGeneration({
+            resultType: 'faq',
+            loadingText: 'Generating FAQ...',
+            errorLabel: 'FAQ',
+            run: () => GeminiClient.generateFAQ(apiKey, model, activeSources),
+            onSuccess: setTextContent,
+          })}
+          disabled={isLoading}
+        >
           <HelpCircle size={20} style={{ color: 'var(--text-accent)' }} />
           <div className="notebooklm-studio-btn-title">FAQ Sheet</div>
           <div className="notebooklm-studio-btn-desc">Key questions & answers</div>
         </button>
 
-        <button className="notebooklm-studio-btn" onClick={handleGeneratePresentation} disabled={isLoading}>
+        <button
+          className="notebooklm-studio-btn"
+          onClick={() => runGeneration({
+            resultType: 'presentation',
+            loadingText: 'Generating presentation slides...',
+            errorLabel: 'slides',
+            run: () => GeminiClient.generatePresentation(apiKey, model, activeSources),
+            onSuccess: setTextContent,
+          })}
+          disabled={isLoading}
+        >
           <Presentation size={20} style={{ color: 'var(--text-accent)' }} />
           <div className="notebooklm-studio-btn-title">Slides Brief</div>
           <div className="notebooklm-studio-btn-desc">Create slide deck structure</div>
         </button>
 
-        <button className="notebooklm-studio-btn" onClick={handleGenerateMindMap} disabled={isLoading}>
+        <button
+          className="notebooklm-studio-btn"
+          onClick={() => runGeneration({
+            resultType: 'mindmap',
+            loadingText: 'Generating visual mind map...',
+            errorLabel: 'mind map',
+            run: () => GeminiClient.generateMindMap(apiKey, model, activeSources),
+            onSuccess: setTextContent,
+          })}
+          disabled={isLoading}
+        >
           <Workflow size={20} style={{ color: 'var(--text-accent)' }} />
           <div className="notebooklm-studio-btn-title">Concept Map</div>
           <div className="notebooklm-studio-btn-desc">Generate Mermaid.js mindmap</div>
         </button>
 
-        <button className="notebooklm-studio-btn" onClick={handleGeneratePodcast} disabled={isLoading} style={{ gridColumn: 'span 2' }}>
+        <button
+          className="notebooklm-studio-btn"
+          onClick={() => runGeneration({
+            resultType: 'podcast',
+            loadingText: '',
+            errorLabel: 'podcast script',
+            run: () => GeminiClient.generatePodcast(apiKey, model, activeSources),
+            onSuccess: setPodcastScript,
+            resetTurnIdx: true,
+            errorResultType: 'summary',
+          })}
+          disabled={isLoading}
+          style={{ gridColumn: 'span 2' }}
+        >
           <Radio size={20} style={{ color: 'var(--text-accent)' }} />
           <div className="notebooklm-studio-btn-title">Audio Brief</div>
           <div className="notebooklm-studio-btn-desc">Generate Sofia & Lucas synthetic podcast conversation</div>
