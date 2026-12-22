@@ -4,6 +4,7 @@ import { BookOpen, HelpCircle, Radio, Play, Pause, Copy, Check, FileDown, Presen
 import { SourceNote, PodcastTranscript } from '../types';
 import { GeminiClient } from '../GeminiClient';
 import { ObsidianMarkdown } from './ObsidianMarkdown';
+import { IconButton } from './AccessibleControls';
 
 interface StudioPanelProps {
   app: App;
@@ -297,31 +298,31 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
       {/* Studio Tools Grid */}
       <div className="notebooklm-studio-grid">
         <button className="notebooklm-studio-btn" onClick={handleGenerateSummary} disabled={isLoading}>
-          <BookOpen size={20} style={{ color: 'var(--text-accent)' }} />
+          <BookOpen size={20} aria-hidden="true" style={{ color: 'var(--text-accent)' }} />
           <div className="notebooklm-studio-btn-title">Summary Guide</div>
           <div className="notebooklm-studio-btn-desc">Concise structured overview</div>
         </button>
 
         <button className="notebooklm-studio-btn" onClick={handleGenerateFAQ} disabled={isLoading}>
-          <HelpCircle size={20} style={{ color: 'var(--text-accent)' }} />
+          <HelpCircle size={20} aria-hidden="true" style={{ color: 'var(--text-accent)' }} />
           <div className="notebooklm-studio-btn-title">FAQ Sheet</div>
           <div className="notebooklm-studio-btn-desc">Key questions & answers</div>
         </button>
 
         <button className="notebooklm-studio-btn" onClick={handleGeneratePresentation} disabled={isLoading}>
-          <Presentation size={20} style={{ color: 'var(--text-accent)' }} />
+          <Presentation size={20} aria-hidden="true" style={{ color: 'var(--text-accent)' }} />
           <div className="notebooklm-studio-btn-title">Slides Brief</div>
           <div className="notebooklm-studio-btn-desc">Create slide deck structure</div>
         </button>
 
         <button className="notebooklm-studio-btn" onClick={handleGenerateMindMap} disabled={isLoading}>
-          <Workflow size={20} style={{ color: 'var(--text-accent)' }} />
+          <Workflow size={20} aria-hidden="true" style={{ color: 'var(--text-accent)' }} />
           <div className="notebooklm-studio-btn-title">Concept Map</div>
           <div className="notebooklm-studio-btn-desc">Generate Mermaid.js mindmap</div>
         </button>
 
         <button className="notebooklm-studio-btn" onClick={handleGeneratePodcast} disabled={isLoading} style={{ gridColumn: 'span 2' }}>
-          <Radio size={20} style={{ color: 'var(--text-accent)' }} />
+          <Radio size={20} aria-hidden="true" style={{ color: 'var(--text-accent)' }} />
           <div className="notebooklm-studio-btn-title">Audio Brief</div>
           <div className="notebooklm-studio-btn-desc">Generate Sofia & Lucas synthetic podcast conversation</div>
         </button>
@@ -341,7 +342,7 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
                 title="Copy to Clipboard"
                 style={{ padding: '4px 8px', fontSize: '0.8em', display: 'flex', alignItems: 'center', gap: '4px' }}
               >
-                {copied ? <Check size={12} style={{ color: '#00b450' }} /> : <Copy size={12} />}
+                {copied ? <Check size={12} aria-hidden="true" style={{ color: '#00b450' }} /> : <Copy size={12} aria-hidden="true" />}
                 {copied ? 'Copied' : 'Copy'}
               </button>
               <button 
@@ -350,7 +351,7 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
                 title="Save as New Note"
                 style={{ padding: '4px 8px', fontSize: '0.8em', display: 'flex', alignItems: 'center', gap: '4px' }}
               >
-                {exported ? <Check size={12} style={{ color: '#00b450' }} /> : <FileDown size={12} />}
+                {exported ? <Check size={12} aria-hidden="true" style={{ color: '#00b450' }} /> : <FileDown size={12} aria-hidden="true" />}
                 {exported ? 'Saved' : 'Save Note'}
               </button>
             </div>
@@ -366,9 +367,15 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
       {resultType === 'podcast' && podcastScript && (
         <div className="notebooklm-audio-player">
           <div className="notebooklm-audio-player-main">
-            <button className="notebooklm-play-btn" onClick={handleTogglePlay}>
+            <IconButton
+              className="notebooklm-play-btn"
+              label={isPlaying ? 'Pause audio brief' : 'Play audio brief'}
+              title={isPlaying ? 'Pause audio brief' : 'Play audio brief'}
+              aria-pressed={isPlaying}
+              onClick={handleTogglePlay}
+            >
               {isPlaying ? <Pause size={20} fill="currentColor" /> : <Play size={20} fill="currentColor" style={{ marginLeft: '3px' }} />}
-            </button>
+            </IconButton>
 
             <div className="notebooklm-audio-player-info">
               <div className="notebooklm-audio-player-title">{podcastScript.title}</div>
