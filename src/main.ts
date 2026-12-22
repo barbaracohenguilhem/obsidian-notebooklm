@@ -15,6 +15,7 @@ const DEFAULT_SETTINGS: NotebookSettings = {
 
 export default class NotebookLMPlugin extends Plugin {
   declare settings: NotebookSettings;
+  private lastCacheSettingsSnapshot: { apiKey: string; model: string; systemPrompt: string } | null = null;
 
   async onload() {
     await this.loadSettings();
@@ -42,15 +43,36 @@ export default class NotebookLMPlugin extends Plugin {
   }
 
   async onunload() {
+    await GeminiClient.clearCache();
     this.app.workspace.detachLeavesOfType(VIEW_TYPE_NOTEBOOKLM);
   }
 
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    this.lastCacheSettingsSnapshot = {
+      apiKey: this.settings.apiKey,
+      model: this.settings.model,
+      systemPrompt: this.settings.systemPrompt,
+    };
   }
 
   async saveSettings() {
     await this.saveData(this.settings);
+
+    const prev = this.lastCacheSettingsSnapshot;
+    if (
+      prev &&
+      (prev.apiKey !== this.settings.apiKey ||
+        prev.model !== this.settings.model ||
+        prev.systemPrompt !== this.settings.systemPrompt)
+    ) {
+      await GeminiClient.clearCache();
+    }
+    this.lastCacheSettingsSnapshot = {
+      apiKey: this.settings.apiKey,
+      model: this.settings.model,
+      systemPrompt: this.settings.systemPrompt,
+    };
     
     // Notify open views to update settings (e.g. by refreshing/re-rendering)
     this.app.workspace.getLeavesOfType(VIEW_TYPE_NOTEBOOKLM).forEach(leaf => {
@@ -122,6 +144,7 @@ export class NotebookLMView extends ItemView {
   }
 
   async onClose() {
+    await GeminiClient.clearCache();
     if (this.root) {
       this.root.unmount();
       this.root = null;
