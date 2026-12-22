@@ -2,6 +2,7 @@ import * as React from 'react';
 import { App } from 'obsidian';
 import { BookOpen, MessageSquare, Sparkles, SidebarOpen, SidebarClose, Key, AlertTriangle } from 'lucide-react';
 import NotebookLMPlugin from './main';
+import { GeminiClient } from './GeminiClient';
 import { SourceNote, ChatMessage } from './types';
 import { SourcesPanel } from './components/SourcesPanel';
 import { ChatPanel } from './components/ChatPanel';
@@ -31,16 +32,37 @@ export const NotebookView: React.FC<NotebookViewProps> = ({ plugin, app }) => {
     setSystemPrompt(plugin.settings.systemPrompt);
   }, [plugin.settings.apiKey, plugin.settings.model, plugin.settings.systemPrompt]);
 
+  // Clear cached context if model, API key, or system prompt changes
+  const prevSettingsRef = React.useRef({ apiKey, model, systemPrompt });
+  React.useEffect(() => {
+    const prev = prevSettingsRef.current;
+    if (
+      prev.apiKey !== apiKey ||
+      prev.model !== model ||
+      prev.systemPrompt !== systemPrompt
+    ) {
+      prevSettingsRef.current = { apiKey, model, systemPrompt };
+      void GeminiClient.clearCache();
+    }
+  }, [apiKey, model, systemPrompt]);
+
   const handleAddSource = (note: SourceNote) => {
     setActiveSources(prev => {
       // Prevent duplicates
       if (prev.some(src => src.path === note.path)) return prev;
+      void GeminiClient.clearCache();
       return [...prev, note];
     });
   };
 
   const handleRemoveSource = (path: string) => {
-    setActiveSources(prev => prev.filter(src => src.path !== path));
+    setActiveSources(prev => {
+      const next = prev.filter(src => src.path !== path);
+      if (next.length !== prev.length) {
+        void GeminiClient.clearCache();
+      }
+      return next;
+    });
   };
 
   const handleOpenSettings = () => {

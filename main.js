@@ -1102,7 +1102,7 @@ var require_react_development = __commonJS({
           var dispatcher = resolveDispatcher();
           return dispatcher.useReducer(reducer, initialArg, init);
         }
-        function useRef4(initialValue) {
+        function useRef5(initialValue) {
           var dispatcher = resolveDispatcher();
           return dispatcher.useRef(initialValue);
         }
@@ -1896,7 +1896,7 @@ var require_react_development = __commonJS({
         exports.useLayoutEffect = useLayoutEffect;
         exports.useMemo = useMemo;
         exports.useReducer = useReducer;
-        exports.useRef = useRef4;
+        exports.useRef = useRef5;
         exports.useState = useState5;
         exports.useSyncExternalStore = useSyncExternalStore;
         exports.useTransition = useTransition;
@@ -24481,9 +24481,404 @@ var import_client = __toESM(require_client(), 1);
 
 // src/GeminiClient.ts
 var import_obsidian = require("obsidian");
+var DEFAULT_SYSTEM_PROMPT = "You are a helpful research assistant.";
+var DEFAULT_CACHE_TTL_SECONDS = 1800;
+var DEFAULT_MIN_CACHE_TOKENS = 2048;
+var PRO_MIN_CACHE_TOKENS = 4096;
+var DEFAULT_MAX_HISTORY_TURNS = 5;
+var DEFAULT_MAX_HISTORY_TOKENS = 4e3;
+var CACHE_EXPIRY_BUFFER_MS = 3e4;
+var MAX_FAILED_FINGERPRINTS = 50;
+var CHAT_CITATION_INSTRUCTION = "Citation instruction: Cite the source note you are referencing by using Obsidian wiki-links (e.g. [[Source Title]]) so the user can click them to navigate directly to their note. Only reference the source titles exactly as listed in the context, without extensions.";
+var SHA256_K = new Uint32Array([
+  1116352408,
+  1899447441,
+  3049323471,
+  3921009573,
+  961987163,
+  1508970993,
+  2453635748,
+  2870763221,
+  3624381080,
+  310598401,
+  607225278,
+  1426881987,
+  1925078388,
+  2162078206,
+  2614888103,
+  3248222580,
+  3835390401,
+  4022224774,
+  264347078,
+  604807628,
+  770255983,
+  1249150122,
+  1555081692,
+  1996064986,
+  2554220882,
+  2821834349,
+  2952996808,
+  3210313671,
+  3336571891,
+  3584528711,
+  113926993,
+  338241895,
+  666307205,
+  773529912,
+  1294757372,
+  1396182291,
+  1695183700,
+  1986661051,
+  2177026350,
+  2456956037,
+  2730485921,
+  2820302411,
+  3259730800,
+  3345764771,
+  3516065817,
+  3600352804,
+  4094571909,
+  275423344,
+  430227734,
+  506948616,
+  659060556,
+  883997877,
+  958139571,
+  1322822218,
+  1537002063,
+  1747873779,
+  1955562222,
+  2024104815,
+  2227730452,
+  2361852424,
+  2428436474,
+  2756734187,
+  3204031479,
+  3329325298
+]);
+function sha256Hex(input) {
+  const bytes = new TextEncoder().encode(input);
+  const bitLen = bytes.length * 8;
+  const paddedLen = Math.ceil((bytes.length + 9) / 64) * 64;
+  const buffer = new Uint8Array(paddedLen);
+  buffer.set(bytes);
+  buffer[bytes.length] = 128;
+  const view = new DataView(buffer.buffer);
+  view.setUint32(paddedLen - 8, Math.floor(bitLen / 4294967296), false);
+  view.setUint32(paddedLen - 4, bitLen >>> 0, false);
+  let h0 = 1779033703;
+  let h1 = 3144134277;
+  let h2 = 1013904242;
+  let h3 = 2773480762;
+  let h4 = 1359893119;
+  let h5 = 2600822924;
+  let h6 = 528734635;
+  let h7 = 1541459225;
+  const w = new Uint32Array(64);
+  for (let offset = 0; offset < paddedLen; offset += 64) {
+    for (let i = 0; i < 16; i++) {
+      w[i] = view.getUint32(offset + i * 4, false);
+    }
+    for (let i = 16; i < 64; i++) {
+      const s0 = (w[i - 15] >>> 7 | w[i - 15] << 25) ^ (w[i - 15] >>> 18 | w[i - 15] << 14) ^ w[i - 15] >>> 3;
+      const s1 = (w[i - 2] >>> 17 | w[i - 2] << 15) ^ (w[i - 2] >>> 19 | w[i - 2] << 13) ^ w[i - 2] >>> 10;
+      w[i] = w[i - 16] + s0 + w[i - 7] + s1 >>> 0;
+    }
+    let a = h0;
+    let b = h1;
+    let c = h2;
+    let d = h3;
+    let e = h4;
+    let f = h5;
+    let g = h6;
+    let h = h7;
+    for (let i = 0; i < 64; i++) {
+      const S1 = (e >>> 6 | e << 26) ^ (e >>> 11 | e << 21) ^ (e >>> 25 | e << 7);
+      const ch = e & f ^ ~e & g;
+      const temp1 = h + S1 + ch + SHA256_K[i] + w[i] >>> 0;
+      const S0 = (a >>> 2 | a << 30) ^ (a >>> 13 | a << 19) ^ (a >>> 22 | a << 10);
+      const maj = a & b ^ a & c ^ b & c;
+      const temp2 = S0 + maj >>> 0;
+      h = g;
+      g = f;
+      f = e;
+      e = d + temp1 >>> 0;
+      d = c;
+      c = b;
+      b = a;
+      a = temp1 + temp2 >>> 0;
+    }
+    h0 = h0 + a >>> 0;
+    h1 = h1 + b >>> 0;
+    h2 = h2 + c >>> 0;
+    h3 = h3 + d >>> 0;
+    h4 = h4 + e >>> 0;
+    h5 = h5 + f >>> 0;
+    h6 = h6 + g >>> 0;
+    h7 = h7 + h >>> 0;
+  }
+  return [h0, h1, h2, h3, h4, h5, h6, h7].map((v) => v.toString(16).padStart(8, "0")).join("");
+}
+function getErrorStatus(error) {
+  if (error && typeof error === "object" && "status" in error) {
+    const status = error.status;
+    if (typeof status === "number") {
+      return status;
+    }
+  }
+  return void 0;
+}
 var GeminiClient = class {
+  static activeCache = null;
+  static failedFingerprints = /* @__PURE__ */ new Set();
+  static cacheConfig = {
+    ttlSeconds: DEFAULT_CACHE_TTL_SECONDS,
+    maxHistoryTurns: DEFAULT_MAX_HISTORY_TURNS,
+    maxHistoryTokens: DEFAULT_MAX_HISTORY_TOKENS
+  };
   static getApiUrl(model, apiKey) {
     return `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+  }
+  static getCachedContentsUrl(apiKey) {
+    return `https://generativelanguage.googleapis.com/v1beta/cachedContents?key=${apiKey}`;
+  }
+  static getCachedContentResourceUrl(cacheName, apiKey) {
+    const normalizedName = cacheName.startsWith("/") ? cacheName.slice(1) : cacheName;
+    return `https://generativelanguage.googleapis.com/v1beta/${normalizedName}?key=${apiKey}`;
+  }
+  static configureCache(config) {
+    this.cacheConfig = {
+      ...this.cacheConfig,
+      ...config
+    };
+  }
+  static resetCacheConfig() {
+    this.cacheConfig = {
+      ttlSeconds: DEFAULT_CACHE_TTL_SECONDS,
+      maxHistoryTurns: DEFAULT_MAX_HISTORY_TURNS,
+      maxHistoryTokens: DEFAULT_MAX_HISTORY_TOKENS
+    };
+  }
+  static getCacheEntry() {
+    return this.activeCache ? { ...this.activeCache } : null;
+  }
+  static estimateTokens(text) {
+    if (!text)
+      return 0;
+    return Math.ceil(text.length / 4);
+  }
+  static getMinCacheTokens(model) {
+    if (this.cacheConfig.minCacheTokens !== void 0) {
+      return this.cacheConfig.minCacheTokens;
+    }
+    return model.toLowerCase().includes("pro") ? PRO_MIN_CACHE_TOKENS : DEFAULT_MIN_CACHE_TOKENS;
+  }
+  static normalizeSystemPrompt(systemPrompt) {
+    return (systemPrompt || DEFAULT_SYSTEM_PROMPT).trim() || DEFAULT_SYSTEM_PROMPT;
+  }
+  static buildBaseGroundingInstruction(systemPrompt) {
+    const basePrompt = this.normalizeSystemPrompt(systemPrompt);
+    return `${basePrompt}
+
+CRITICAL: Base your responses ONLY on the source documents provided in the context. If the answer cannot be found in the sources, state that clearly rather than inventing facts.`;
+  }
+  static computeFingerprint(model, systemPrompt, sources) {
+    const normalizedSystemPrompt = this.normalizeSystemPrompt(systemPrompt);
+    const serialized = JSON.stringify([
+      model,
+      normalizedSystemPrompt,
+      sources.map((src) => [src.path, src.title, src.content])
+    ]);
+    return sha256Hex(serialized);
+  }
+  static applySlidingWindow(messages, options) {
+    if (messages.length === 0)
+      return [];
+    const maxTurns = Math.max(1, options?.maxTurns ?? this.cacheConfig.maxHistoryTurns);
+    const maxTokens = Math.max(1, options?.maxTokens ?? this.cacheConfig.maxHistoryTokens);
+    const maxMessages = maxTurns * 2;
+    const selectedReversed = [];
+    let usedTokens = 0;
+    const latest = messages[messages.length - 1];
+    selectedReversed.push(latest);
+    usedTokens += this.estimateTokens(latest.content);
+    for (let i = messages.length - 2; i >= 0; i--) {
+      if (selectedReversed.length >= maxMessages) {
+        break;
+      }
+      const msg = messages[i];
+      const msgTokens = this.estimateTokens(msg.content);
+      if (usedTokens + msgTokens > maxTokens) {
+        break;
+      }
+      selectedReversed.push(msg);
+      usedTokens += msgTokens;
+    }
+    const windowed = selectedReversed.reverse();
+    while (windowed.length > 1 && windowed[0].role !== "user") {
+      windowed.shift();
+    }
+    return windowed;
+  }
+  static rememberFailedFingerprint(fingerprint) {
+    if (this.failedFingerprints.size >= MAX_FAILED_FINGERPRINTS) {
+      const oldest = this.failedFingerprints.values().next().value;
+      if (oldest !== void 0) {
+        this.failedFingerprints.delete(oldest);
+      }
+    }
+    this.failedFingerprints.add(fingerprint);
+  }
+  static async deleteRemoteCache(entry) {
+    if (!entry.name || !entry.apiKey)
+      return;
+    if (Date.now() >= entry.expireTimeMs)
+      return;
+    try {
+      await (0, import_obsidian.requestUrl)({
+        url: this.getCachedContentResourceUrl(entry.name, entry.apiKey),
+        method: "DELETE",
+        throw: false
+      });
+    } catch (e) {
+      console.warn("Failed to delete Gemini cached content:", e);
+    }
+  }
+  static async clearCache() {
+    const entry = this.activeCache;
+    this.activeCache = null;
+    this.failedFingerprints.clear();
+    if (entry) {
+      await this.deleteRemoteCache(entry);
+    }
+  }
+  static async ensureCache(apiKey, model, sources, systemPrompt) {
+    if (sources.length === 0) {
+      if (this.activeCache) {
+        const previous = this.activeCache;
+        this.activeCache = null;
+        await this.deleteRemoteCache(previous);
+      }
+      return null;
+    }
+    const fingerprint = this.computeFingerprint(model, systemPrompt, sources);
+    if (this.activeCache) {
+      const matches = this.activeCache.fingerprint === fingerprint && this.activeCache.apiKey === apiKey;
+      if (matches && Date.now() < this.activeCache.expireTimeMs - CACHE_EXPIRY_BUFFER_MS) {
+        return this.activeCache;
+      }
+      const previous = this.activeCache;
+      this.activeCache = null;
+      if (previous.apiKey !== apiKey) {
+        this.failedFingerprints.clear();
+      }
+      if (!matches) {
+        await this.deleteRemoteCache(previous);
+      }
+    }
+    const sourcesContext = this.formatSourcesContext(sources);
+    const baseInstruction = this.buildBaseGroundingInstruction(systemPrompt);
+    const estimatedCorpusTokens = this.estimateTokens(baseInstruction) + this.estimateTokens(sourcesContext);
+    if (estimatedCorpusTokens < this.getMinCacheTokens(model)) {
+      return null;
+    }
+    if (this.failedFingerprints.has(fingerprint)) {
+      return null;
+    }
+    const cachePayload = {
+      model: model.startsWith("models/") ? model : `models/${model}`,
+      systemInstruction: {
+        parts: [{ text: baseInstruction }]
+      },
+      contents: [
+        {
+          role: "user",
+          parts: [{ text: sourcesContext }]
+        }
+      ],
+      ttl: `${this.cacheConfig.ttlSeconds}s`
+    };
+    try {
+      const response = await (0, import_obsidian.requestUrl)({
+        url: this.getCachedContentsUrl(apiKey),
+        method: "POST",
+        headers: {
+          "Content-Type": "application/json"
+        },
+        body: JSON.stringify(cachePayload),
+        throw: false
+      });
+      if (response.status === 200 && response.json?.name) {
+        const parsedExpire = response.json.expireTime ? Date.parse(response.json.expireTime) : NaN;
+        const expireTimeMs = Number.isFinite(parsedExpire) ? parsedExpire : Date.now() + this.cacheConfig.ttlSeconds * 1e3;
+        this.activeCache = {
+          name: response.json.name,
+          fingerprint,
+          model,
+          apiKey,
+          expireTimeMs
+        };
+        return this.activeCache;
+      }
+      if (response.status === 400 || response.status === 404) {
+        this.rememberFailedFingerprint(fingerprint);
+      }
+      return null;
+    } catch (error) {
+      const status = getErrorStatus(error);
+      if (status === 400 || status === 404) {
+        this.rememberFailedFingerprint(fingerprint);
+      }
+      console.warn("Gemini context cache creation failed, falling back to inline context:", error);
+      return null;
+    }
+  }
+  static async generateWithCacheFallback(apiKey, model, sources, systemPrompt, buildCachedPayload, buildInlinePayload) {
+    const url = this.getApiUrl(model, apiKey);
+    const cacheEntry = await this.ensureCache(apiKey, model, sources, systemPrompt);
+    if (cacheEntry) {
+      try {
+        const cachedResponse = await (0, import_obsidian.requestUrl)({
+          url,
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json"
+          },
+          body: JSON.stringify(buildCachedPayload(cacheEntry.name)),
+          throw: false
+        });
+        if (cachedResponse.status === 200) {
+          return cachedResponse;
+        }
+        if (cachedResponse.status === 400 || cachedResponse.status === 404) {
+          this.activeCache = null;
+          if (cachedResponse.status === 400) {
+            this.rememberFailedFingerprint(cacheEntry.fingerprint);
+          }
+        } else {
+          return cachedResponse;
+        }
+      } catch (error) {
+        const status = getErrorStatus(error);
+        if (status === 400 || status === 404) {
+          this.activeCache = null;
+          if (status === 400) {
+            this.rememberFailedFingerprint(cacheEntry.fingerprint);
+          }
+        } else {
+          throw error;
+        }
+      }
+    }
+    return await (0, import_obsidian.requestUrl)({
+      url,
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json"
+      },
+      body: JSON.stringify(buildInlinePayload()),
+      throw: false
+    });
   }
   static async validateApiKey(apiKey, model = "gemini-2.5-flash") {
     try {
@@ -24527,37 +24922,68 @@ ${source.content}
     return context;
   }
   static async chat(apiKey, model, messages, sources, systemPrompt) {
-    const url = this.getApiUrl(model, apiKey);
-    const sourcesContext = this.formatSourcesContext(sources);
-    const fullSystemInstruction = (systemPrompt || "You are a helpful research assistant.") + (sourcesContext ? `
+    const windowedMessages = this.applySlidingWindow(messages);
+    const buildCachedPayload = (cacheName) => {
+      const contents = windowedMessages.map((msg) => ({
+        role: msg.role === "user" ? "user" : "model",
+        parts: [{ text: msg.content }]
+      }));
+      if (contents.length > 0) {
+        let targetIdx = contents.length - 1;
+        for (let i = contents.length - 1; i >= 0; i--) {
+          if (contents[i].role === "user") {
+            targetIdx = i;
+            break;
+          }
+        }
+        contents[targetIdx] = {
+          ...contents[targetIdx],
+          parts: [
+            { text: CHAT_CITATION_INSTRUCTION },
+            ...contents[targetIdx].parts
+          ]
+        };
+      }
+      return {
+        cachedContent: cacheName,
+        contents,
+        generationConfig: {
+          temperature: 0.3
+        }
+      };
+    };
+    const buildInlinePayload = () => {
+      const sourcesContext = this.formatSourcesContext(sources);
+      const fullSystemInstruction = (systemPrompt || DEFAULT_SYSTEM_PROMPT) + (sourcesContext ? `
 
 ${sourcesContext}
 
 CRITICAL: Answer the user's questions based ONLY on the source documents provided above. If the answer cannot be found in the sources, state that clearly rather than inventing facts.
 
-Citation instruction: Cite the source note you are referencing by using Obsidian wiki-links (e.g. [[Source Title]]) so the user can click them to navigate directly to their note. Only reference the source titles exactly as listed in the context, without extensions.` : "");
-    const contents = messages.map((msg) => ({
-      role: msg.role === "user" ? "user" : "model",
-      parts: [{ text: msg.content }]
-    }));
-    const payload = {
-      contents,
-      systemInstruction: {
-        parts: [{ text: fullSystemInstruction }]
-      },
-      generationConfig: {
-        temperature: 0.3
-      }
+${CHAT_CITATION_INSTRUCTION}` : "");
+      const contents = windowedMessages.map((msg) => ({
+        role: msg.role === "user" ? "user" : "model",
+        parts: [{ text: msg.content }]
+      }));
+      return {
+        contents,
+        systemInstruction: {
+          parts: [{ text: fullSystemInstruction }]
+        },
+        generationConfig: {
+          temperature: 0.3
+        }
+      };
     };
     try {
-      const response = await (0, import_obsidian.requestUrl)({
-        url,
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
+      const response = await this.generateWithCacheFallback(
+        apiKey,
+        model,
+        sources,
+        systemPrompt,
+        buildCachedPayload,
+        buildInlinePayload
+      );
       if (response.status !== 200) {
         throw new Error(`Gemini API returned error code ${response.status}: ${response.text}`);
       }
@@ -24573,28 +24999,47 @@ Citation instruction: Cite the source note you are referencing by using Obsidian
     }
   }
   static async generateSummary(apiKey, model, sources) {
-    const url = this.getApiUrl(model, apiKey);
-    const sourcesContext = this.formatSourcesContext(sources);
-    const prompt = `You are a research expert. Provide a highly detailed, professional, and comprehensive executive summary and structured outline based ONLY on the sources below. Organize your response in clear sections using Markdown.
+    const buildCachedPayload = (cacheName) => ({
+      cachedContent: cacheName,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `You are a research expert. Provide a highly detailed, professional, and comprehensive executive summary and structured outline based ONLY on the source documents provided in the cached context. Organize your response in clear sections using Markdown.
+
+Summary and Outline:`
+            }
+          ]
+        }
+      ],
+      generationConfig: {
+        temperature: 0.2
+      }
+    });
+    const buildInlinePayload = () => {
+      const sourcesContext = this.formatSourcesContext(sources);
+      const prompt = `You are a research expert. Provide a highly detailed, professional, and comprehensive executive summary and structured outline based ONLY on the sources below. Organize your response in clear sections using Markdown.
 
 ${sourcesContext}
 
 Summary and Outline:`;
-    const payload = {
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.2
-      }
+      return {
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.2
+        }
+      };
     };
     try {
-      const response = await (0, import_obsidian.requestUrl)({
-        url,
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
+      const response = await this.generateWithCacheFallback(
+        apiKey,
+        model,
+        sources,
+        void 0,
+        buildCachedPayload,
+        buildInlinePayload
+      );
       if (response.status !== 200) {
         throw new Error(`Gemini API error ${response.status}`);
       }
@@ -24605,28 +25050,47 @@ Summary and Outline:`;
     }
   }
   static async generateFAQ(apiKey, model, sources) {
-    const url = this.getApiUrl(model, apiKey);
-    const sourcesContext = this.formatSourcesContext(sources);
-    const prompt = `Based ONLY on the sources provided below, compile a list of the most important Frequently Asked Questions (FAQs) and their corresponding answers. The FAQs should cover the key facts, themes, and details in the sources. Format the output in Markdown with bold questions and clean bullet points or paragraphs for answers.
+    const buildCachedPayload = (cacheName) => ({
+      cachedContent: cacheName,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `Based ONLY on the source documents provided in the cached context, compile a list of the most important Frequently Asked Questions (FAQs) and their corresponding answers. The FAQs should cover the key facts, themes, and details in the sources. Format the output in Markdown with bold questions and clean bullet points or paragraphs for answers.
+
+Frequently Asked Questions:`
+            }
+          ]
+        }
+      ],
+      generationConfig: {
+        temperature: 0.3
+      }
+    });
+    const buildInlinePayload = () => {
+      const sourcesContext = this.formatSourcesContext(sources);
+      const prompt = `Based ONLY on the sources provided below, compile a list of the most important Frequently Asked Questions (FAQs) and their corresponding answers. The FAQs should cover the key facts, themes, and details in the sources. Format the output in Markdown with bold questions and clean bullet points or paragraphs for answers.
 
 ${sourcesContext}
 
 Frequently Asked Questions:`;
-    const payload = {
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.3
-      }
+      return {
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.3
+        }
+      };
     };
     try {
-      const response = await (0, import_obsidian.requestUrl)({
-        url,
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
+      const response = await this.generateWithCacheFallback(
+        apiKey,
+        model,
+        sources,
+        void 0,
+        buildCachedPayload,
+        buildInlinePayload
+      );
       if (response.status !== 200) {
         throw new Error(`Gemini API error ${response.status}`);
       }
@@ -24637,9 +25101,49 @@ Frequently Asked Questions:`;
     }
   }
   static async generatePodcast(apiKey, model, sources) {
-    const url = this.getApiUrl(model, apiKey);
-    const sourcesContext = this.formatSourcesContext(sources);
-    const prompt = `You are an AI podcast producer. Create a highly engaging, professional podcast transcript where two speakers, Sofia (the inquisitive host) and Lucas (the domain expert), discuss the source materials provided.
+    const buildCachedPayload = (cacheName) => ({
+      cachedContent: cacheName,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `You are an AI podcast producer. Create a highly engaging, professional podcast transcript where two speakers, Sofia (the inquisitive host) and Lucas (the domain expert), discuss the source materials provided in the cached context.
+    
+Guidelines:
+1. Make the conversation flow naturally, with banter, verbal agreements (like "exactly", "wow", "right"), and intuitive explanations.
+2. Translate complex topics from the sources into digestible metaphors and analogies.
+3. The conversation should have a clear structure: introduction, exploration of key concepts from the sources, practical implications, and a concluding wrap-up.
+4. Ensure the content is grounded STRICTLY in the source text.
+5. Format the output strictly as a JSON object with a 'title' key and a 'transcript' key containing an array of dialogue entries.
+
+Remember: You MUST return a valid JSON object matching the schema below. Do not include markdown codeblocks or thinking blocks in the output, just the raw JSON object.
+JSON Schema:
+{
+  "title": "Podcast Title",
+  "transcript": [
+    {
+      "speaker": "Sofia",
+      "dialogue": "Welcome to the show. Today we're diving into..."
+    },
+    {
+      "speaker": "Lucas",
+      "dialogue": "Thanks, Sofia. Yes, this material is fascinating because..."
+    }
+  ]
+}`
+            }
+          ]
+        }
+      ],
+      generationConfig: {
+        temperature: 0.6,
+        responseMimeType: "application/json"
+      }
+    });
+    const buildInlinePayload = () => {
+      const sourcesContext = this.formatSourcesContext(sources);
+      const prompt = `You are an AI podcast producer. Create a highly engaging, professional podcast transcript where two speakers, Sofia (the inquisitive host) and Lucas (the domain expert), discuss the source materials provided.
     
 Guidelines:
 1. Make the conversation flow naturally, with banter, verbal agreements (like "exactly", "wow", "right"), and intuitive explanations.
@@ -24665,26 +25169,29 @@ JSON Schema:
     }
   ]
 }`;
-    const payload = {
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.6,
-        responseMimeType: "application/json"
-      }
+      return {
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.6,
+          responseMimeType: "application/json"
+        }
+      };
     };
     try {
-      const response = await (0, import_obsidian.requestUrl)({
-        url,
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
+      const response = await this.generateWithCacheFallback(
+        apiKey,
+        model,
+        sources,
+        void 0,
+        buildCachedPayload,
+        buildInlinePayload
+      );
       if (response.status !== 200) {
         throw new Error(`Gemini API error ${response.status}: ${response.text}`);
       }
-      const parsed = JSON.parse(response.json.candidates?.[0]?.content?.parts?.[0]?.text || "{}");
+      const parsed = JSON.parse(
+        response.json.candidates?.[0]?.content?.parts?.[0]?.text || "{}"
+      );
       if (!parsed.transcript || !Array.isArray(parsed.transcript)) {
         throw new Error("Invalid podcast JSON structure returned");
       }
@@ -24695,9 +25202,32 @@ JSON Schema:
     }
   }
   static async generatePresentation(apiKey, model, sources) {
-    const url = this.getApiUrl(model, apiKey);
-    const sourcesContext = this.formatSourcesContext(sources);
-    const prompt = `Based ONLY on the sources provided below, generate a professional slide presentation in Markdown.
+    const buildCachedPayload = (cacheName) => ({
+      cachedContent: cacheName,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `Based ONLY on the source documents provided in the cached context, generate a professional slide presentation in Markdown.
+    Use Obsidian's slide separator "---" on a new line to separate each slide.
+    Each slide should have:
+    1. A clear header (e.g. "# Slide Title")
+    2. Bullet points outlining key facts, arguments, or examples.
+    Keep slides concise and focused. Do not add conversational text, just the slide content.
+
+Slide Presentation in Markdown:`
+            }
+          ]
+        }
+      ],
+      generationConfig: {
+        temperature: 0.4
+      }
+    });
+    const buildInlinePayload = () => {
+      const sourcesContext = this.formatSourcesContext(sources);
+      const prompt = `Based ONLY on the sources provided below, generate a professional slide presentation in Markdown.
     Use Obsidian's slide separator "---" on a new line to separate each slide.
     Each slide should have:
     1. A clear header (e.g. "# Slide Title")
@@ -24707,21 +25237,22 @@ JSON Schema:
 ${sourcesContext}
 
 Slide Presentation in Markdown:`;
-    const payload = {
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.4
-      }
+      return {
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.4
+        }
+      };
     };
     try {
-      const response = await (0, import_obsidian.requestUrl)({
-        url,
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
+      const response = await this.generateWithCacheFallback(
+        apiKey,
+        model,
+        sources,
+        void 0,
+        buildCachedPayload,
+        buildInlinePayload
+      );
       if (response.status !== 200) {
         throw new Error(`Gemini API error ${response.status}`);
       }
@@ -24732,9 +25263,38 @@ Slide Presentation in Markdown:`;
     }
   }
   static async generateMindMap(apiKey, model, sources) {
-    const url = this.getApiUrl(model, apiKey);
-    const sourcesContext = this.formatSourcesContext(sources);
-    const prompt = `Based ONLY on the sources provided below, construct a visual Mind Map using Mermaid.js syntax.
+    const buildCachedPayload = (cacheName) => ({
+      cachedContent: cacheName,
+      contents: [
+        {
+          role: "user",
+          parts: [
+            {
+              text: `Based ONLY on the source documents provided in the cached context, construct a visual Mind Map using Mermaid.js syntax.
+    Use the Mermaid.js "mindmap" keyword. For example:
+    \`\`\`mermaid
+    mindmap
+      root((Central Topic))
+        Topic A
+          Subtopic A1
+          Subtopic A2
+        Topic B
+          Subtopic B1
+    \`\`\`
+    Make it highly detailed, capturing all primary themes and branches from the sources. Return ONLY the mermaid code block. Do not write introductory or explanatory text.
+
+Mermaid Mind Map:`
+            }
+          ]
+        }
+      ],
+      generationConfig: {
+        temperature: 0.3
+      }
+    });
+    const buildInlinePayload = () => {
+      const sourcesContext = this.formatSourcesContext(sources);
+      const prompt = `Based ONLY on the sources provided below, construct a visual Mind Map using Mermaid.js syntax.
     Use the Mermaid.js "mindmap" keyword. For example:
     \`\`\`mermaid
     mindmap
@@ -24750,21 +25310,22 @@ Slide Presentation in Markdown:`;
 ${sourcesContext}
 
 Mermaid Mind Map:`;
-    const payload = {
-      contents: [{ role: "user", parts: [{ text: prompt }] }],
-      generationConfig: {
-        temperature: 0.3
-      }
+      return {
+        contents: [{ role: "user", parts: [{ text: prompt }] }],
+        generationConfig: {
+          temperature: 0.3
+        }
+      };
     };
     try {
-      const response = await (0, import_obsidian.requestUrl)({
-        url,
-        method: "POST",
-        headers: {
-          "Content-Type": "application/json"
-        },
-        body: JSON.stringify(payload)
-      });
+      const response = await this.generateWithCacheFallback(
+        apiKey,
+        model,
+        sources,
+        void 0,
+        buildCachedPayload,
+        buildInlinePayload
+      );
       if (response.status !== 200) {
         throw new Error(`Gemini API error ${response.status}`);
       }
@@ -25804,15 +26365,30 @@ var NotebookView = ({ plugin, app }) => {
     setModel(plugin.settings.model);
     setSystemPrompt(plugin.settings.systemPrompt);
   }, [plugin.settings.apiKey, plugin.settings.model, plugin.settings.systemPrompt]);
+  const prevSettingsRef = React5.useRef({ apiKey, model, systemPrompt });
+  React5.useEffect(() => {
+    const prev = prevSettingsRef.current;
+    if (prev.apiKey !== apiKey || prev.model !== model || prev.systemPrompt !== systemPrompt) {
+      prevSettingsRef.current = { apiKey, model, systemPrompt };
+      void GeminiClient.clearCache();
+    }
+  }, [apiKey, model, systemPrompt]);
   const handleAddSource = (note) => {
     setActiveSources((prev) => {
       if (prev.some((src) => src.path === note.path))
         return prev;
+      void GeminiClient.clearCache();
       return [...prev, note];
     });
   };
   const handleRemoveSource = (path) => {
-    setActiveSources((prev) => prev.filter((src) => src.path !== path));
+    setActiveSources((prev) => {
+      const next = prev.filter((src) => src.path !== path);
+      if (next.length !== prev.length) {
+        void GeminiClient.clearCache();
+      }
+      return next;
+    });
   };
   const handleOpenSettings = () => {
     try {
@@ -25951,6 +26527,7 @@ var DEFAULT_SETTINGS = {
   systemPrompt: "You are a helpful research assistant."
 };
 var NotebookLMPlugin = class extends import_obsidian4.Plugin {
+  lastCacheSettingsSnapshot = null;
   async onload() {
     await this.loadSettings();
     this.registerView(
@@ -25968,13 +26545,28 @@ var NotebookLMPlugin = class extends import_obsidian4.Plugin {
     this.addSettingTab(new NotebookLMSettingsTab(this.app, this));
   }
   async onunload() {
+    await GeminiClient.clearCache();
     this.app.workspace.detachLeavesOfType(VIEW_TYPE_NOTEBOOKLM);
   }
   async loadSettings() {
     this.settings = Object.assign({}, DEFAULT_SETTINGS, await this.loadData());
+    this.lastCacheSettingsSnapshot = {
+      apiKey: this.settings.apiKey,
+      model: this.settings.model,
+      systemPrompt: this.settings.systemPrompt
+    };
   }
   async saveSettings() {
     await this.saveData(this.settings);
+    const prev = this.lastCacheSettingsSnapshot;
+    if (prev && (prev.apiKey !== this.settings.apiKey || prev.model !== this.settings.model || prev.systemPrompt !== this.settings.systemPrompt)) {
+      await GeminiClient.clearCache();
+    }
+    this.lastCacheSettingsSnapshot = {
+      apiKey: this.settings.apiKey,
+      model: this.settings.model,
+      systemPrompt: this.settings.systemPrompt
+    };
     this.app.workspace.getLeavesOfType(VIEW_TYPE_NOTEBOOKLM).forEach((leaf) => {
       if (leaf.view instanceof NotebookLMView) {
         leaf.view.refreshView();
@@ -26031,6 +26623,7 @@ var NotebookLMView = class extends import_obsidian4.ItemView {
     );
   }
   async onClose() {
+    await GeminiClient.clearCache();
     if (this.root) {
       this.root.unmount();
       this.root = null;
