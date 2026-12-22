@@ -1,9 +1,10 @@
 import * as React from 'react';
-import { App } from 'obsidian';
+import { App, normalizePath } from 'obsidian';
 import { BookOpen, HelpCircle, Radio, Play, Pause, Copy, Check, FileDown, Presentation, Workflow } from 'lucide-react';
 import { SourceNote, PodcastTranscript } from '../types';
 import { GeminiClient } from '../GeminiClient';
 import { ObsidianMarkdown } from './ObsidianMarkdown';
+import { isVaultPathOccupied, resolveUniqueNoteFilename } from '../utils/vaultHelpers';
 
 interface StudioPanelProps {
   app: App;
@@ -254,14 +255,7 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
 
     const title = `NotebookLM - ${typeName} (${new Date().toLocaleDateString().replace(/\//g, '-')})`;
     try {
-      let filename = `${title}.md`;
-      let fileExists = await checkFileExists(filename);
-      let count = 1;
-      while (fileExists) {
-        filename = `${title} (${count}).md`;
-        fileExists = await checkFileExists(filename);
-        count++;
-      }
+      const filename = resolveUniqueNoteFilename(title, checkFileExists);
 
       const fileContent = `# ${title}\n\n${textContent}\n\n*Generated with Obsidian NotebookLM*`;
       await app.vault.create(filename, fileContent);
@@ -273,13 +267,8 @@ export const StudioPanel: React.FC<StudioPanelProps> = ({
     }
   };
 
-  const checkFileExists = async (path: string): Promise<boolean> => {
-    try {
-      const files = app.vault.getFiles();
-      return files.some((f: any) => f.path === path);
-    } catch (e) {
-      return false;
-    }
+  const checkFileExists = (path: string): boolean => {
+    return isVaultPathOccupied(app.vault, path, normalizePath);
   };
 
   const getResultTitle = () => {
