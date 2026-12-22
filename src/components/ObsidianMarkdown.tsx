@@ -1,5 +1,6 @@
 import * as React from 'react';
 import { App, Component, MarkdownRenderer } from 'obsidian';
+import { sanitizeMarkdown } from '../utils/sanitizeMarkdown';
 
 interface ObsidianMarkdownProps {
   app: App;
@@ -21,13 +22,15 @@ export const ObsidianMarkdown: React.FC<ObsidianMarkdownProps> = ({ app, markdow
     component.load();
     componentRef.current = component;
 
+    const sanitizedMarkdown = sanitizeMarkdown(markdown);
+
     // Render markdown asynchronously
     const renderContent = async () => {
       try {
         if (containerRef.current) {
           await MarkdownRenderer.render(
             app,
-            markdown,
+            sanitizedMarkdown,
             containerRef.current,
             '',
             component
@@ -36,7 +39,7 @@ export const ObsidianMarkdown: React.FC<ObsidianMarkdownProps> = ({ app, markdow
       } catch (e) {
         console.error('Error rendering markdown natively in Obsidian:', e);
         if (containerRef.current) {
-          containerRef.current.setText(markdown);
+          containerRef.current.setText(sanitizedMarkdown);
         }
       }
     };
