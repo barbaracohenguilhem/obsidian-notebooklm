@@ -86,6 +86,19 @@
   gap: 12px;
 }
 
+/* Visually hidden utility for accessible labels */
+.notebooklm-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
 /* Search suggestions dropdown for notes selection */
 .notebooklm-search-container {
   position: relative;
@@ -102,7 +115,10 @@
 }
 .notebooklm-search-input:focus {
   border-color: var(--interactive-accent);
-  outline: none;
+}
+.notebooklm-search-input:focus-visible {
+  outline: 2px solid var(--interactive-accent);
+  outline-offset: 2px;
 }
 .notebooklm-suggestions {
   position: absolute;
@@ -130,7 +146,8 @@
 .notebooklm-suggestion-item:last-child {
   border-bottom: none;
 }
-.notebooklm-suggestion-item:hover {
+.notebooklm-suggestion-item:hover,
+.notebooklm-suggestion-item[aria-selected="true"] {
   background-color: var(--background-secondary-alt);
   color: var(--text-accent);
 }
