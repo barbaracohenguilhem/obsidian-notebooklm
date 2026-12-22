@@ -19,6 +19,58 @@ export const SourcesPanel: React.FC<SourcesPanelProps> = ({
   const [searchQuery, setSearchQuery] = React.useState('');
   const [suggestions, setSuggestions] = React.useState<TFile[]>([]);
   const [showSuggestions, setShowSuggestions] = React.useState(false);
+  const [activeIndex, setActiveIndex] = React.useState(-1);
+
+  const searchInputId = React.useId();
+  const listboxId = React.useId();
+  const searchContainerRef = React.useRef<HTMLDivElement>(null);
+  const optionRefs = React.useRef<Array<HTMLDivElement | null>>([]);
+
+  const isListboxOpen = showSuggestions && suggestions.length > 0;
+  const activeOptionId =
+    isListboxOpen && activeIndex >= 0 && activeIndex < suggestions.length
+      ? `${listboxId}-option-${activeIndex}`
+      : undefined;
+
+  // Reset active option when suggestions change
+  React.useEffect(() => {
+    setActiveIndex(-1);
+    optionRefs.current = optionRefs.current.slice(0, suggestions.length);
+  }, [suggestions]);
+
+  // Reset active option when the dropdown closes
+  React.useEffect(() => {
+    if (!showSuggestions) {
+      setActiveIndex(-1);
+    }
+  }, [showSuggestions]);
+
+  // Keep keyboard-active option scrolled into view
+  React.useEffect(() => {
+    if (isListboxOpen && activeIndex >= 0 && activeIndex < suggestions.length) {
+      optionRefs.current[activeIndex]?.scrollIntoView({ block: 'nearest' });
+    }
+  }, [activeIndex, isListboxOpen, suggestions.length]);
+
+  // Close suggestions when clicking outside the search container
+  React.useEffect(() => {
+    if (!showSuggestions) return;
+
+    const handleOutsideMouseDown = (event: MouseEvent) => {
+      if (
+        searchContainerRef.current &&
+        !searchContainerRef.current.contains(event.target as Node)
+      ) {
+        setShowSuggestions(false);
+        setActiveIndex(-1);
+      }
+    };
+
+    document.addEventListener('mousedown', handleOutsideMouseDown);
+    return () => {
+      document.removeEventListener('mousedown', handleOutsideMouseDown);
+    };
+  }, [showSuggestions]);
 
   // Filter vault notes based on search query
   React.useEffect(() => {
@@ -123,6 +175,7 @@ export const SourcesPanel: React.FC<SourcesPanelProps> = ({
   const handleSelectSuggestion = async (file: TFile) => {
     setSearchQuery('');
     setShowSuggestions(false);
+    setActiveIndex(-1);
 
     try {
       const content = await app.vault.read(file);
@@ -136,6 +189,73 @@ export const SourcesPanel: React.FC<SourcesPanelProps> = ({
       });
     } catch (e) {
       console.error('Failed to read selected note:', e);
+    }
+  };
+
+  const handleSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'ArrowDown') {
+      if (suggestions.length > 0) {
+        e.preventDefault();
+        if (!showSuggestions) {
+          setShowSuggestions(true);
+          setActiveIndex(0);
+        } else {
+          setActiveIndex((prev) => (prev + 1) % suggestions.length);
+        }
+      }
+      return;
+    }
+
+    if (e.key === 'ArrowUp') {
+      if (suggestions.length > 0) {
+        e.preventDefault();
+        if (!showSuggestions) {
+          setShowSuggestions(true);
+          setActiveIndex(suggestions.length - 1);
+        } else {
+          setActiveIndex((prev) => (prev <= 0 ? suggestions.length - 1 : prev - 1));
+        }
+      }
+      return;
+    }
+
+    if (e.key === 'Home') {
+      if (isListboxOpen) {
+        e.preventDefault();
+        setActiveIndex(0);
+      }
+      return;
+    }
+
+    if (e.key === 'End') {
+      if (isListboxOpen) {
+        e.preventDefault();
+        setActiveIndex(suggestions.length - 1);
+      }
+      return;
+    }
+
+    if (e.key === 'Enter') {
+      if (isListboxOpen && activeIndex >= 0 && activeIndex < suggestions.length) {
+        e.preventDefault();
+        void handleSelectSuggestion(suggestions[activeIndex]);
+      }
+      return;
+    }
+
+    if (e.key === 'Escape') {
+      if (showSuggestions) {
+        e.preventDefault();
+        setShowSuggestions(false);
+        setActiveIndex(-1);
+      }
+    }
+  };
+
+  const handleSearchContainerBlur = (e: React.FocusEvent<HTMLDivElement>) => {
+    if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+      setShowSuggestions(false);
+      setActiveIndex(-1);
     }
   };
 
@@ -162,26 +282,60 @@ export const SourcesPanel: React.FC<SourcesPanelProps> = ({
       </div>
 
       {/* Note Search Box */}
-      <div className="notebooklm-search-container">
+      <div
+        ref={searchContainerRef}
+        className="notebooklm-search-container"
+        onBlur={handleSearchContainerBlur}
+      >
+        <label htmlFor={searchInputId} className="notebooklm-sr-only">
+          Search notes in vault
+        </label>
         <div style={{ position: 'relative', display: 'flex', alignItems: 'center' }}>
-          <Search size={14} style={{ position: 'absolute', left: '10px', color: 'var(--text-muted)' }} />
+          <Search
+            size={14}
+            aria-hidden="true"
+            style={{ position: 'absolute', left: '10px', color: 'var(--text-muted)' }}
+          />
           <input
+            id={searchInputId}
             type="text"
+            role="combobox"
+            aria-autocomplete="list"
+            aria-expanded={isListboxOpen}
+            aria-controls={listboxId}
+            aria-activedescendant={activeOptionId}
             className="notebooklm-search-input"
             style={{ paddingLeft: '32px' }}
             placeholder="Search notes in vault..."
             value={searchQuery}
             onFocus={() => setShowSuggestions(true)}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setShowSuggestions(true);
+            }}
+            onKeyDown={handleSearchKeyDown}
           />
         </div>
 
-        {showSuggestions && suggestions.length > 0 && (
-          <div className="notebooklm-suggestions">
-            {suggestions.map(file => (
+        {isListboxOpen && (
+          <div
+            id={listboxId}
+            role="listbox"
+            aria-label="Vault note suggestions"
+            className="notebooklm-suggestions"
+          >
+            {suggestions.map((file, index) => (
               <div
                 key={file.path}
+                id={`${listboxId}-option-${index}`}
+                ref={(el) => {
+                  optionRefs.current[index] = el;
+                }}
+                role="option"
+                aria-selected={index === activeIndex}
                 className="notebooklm-suggestion-item"
+                onMouseEnter={() => setActiveIndex(index)}
+                onMouseDown={(e) => e.preventDefault()}
                 onClick={() => handleSelectSuggestion(file)}
               >
                 {file.basename}
@@ -191,7 +345,12 @@ export const SourcesPanel: React.FC<SourcesPanelProps> = ({
         )}
         
         {showSuggestions && searchQuery && suggestions.length === 0 && (
-          <div className="notebooklm-suggestions" style={{ padding: '10px', fontSize: '0.85em', color: 'var(--text-muted)' }}>
+          <div
+            role="status"
+            aria-live="polite"
+            className="notebooklm-suggestions"
+            style={{ padding: '10px', fontSize: '0.85em', color: 'var(--text-muted)' }}
+          >
             No matching notes found
           </div>
         )}
